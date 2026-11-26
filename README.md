@@ -12,6 +12,36 @@ Native token: **ELN** · Mainnet chain ID: **55452773** · Block time: **2 secon
 
 ---
 
+## ELN on BNB Smart Chain
+
+ELN is deployed on **BNB Smart Chain (BSC)** as a fixed-supply BEP-20 token. The official Elyon bridge moves it 1:1 between
+BNB Smart Chain and Elyon Chain, and works with any EVM wallet. Contracts, tests, deployment manifest and BNB Chain
+configuration are in [`bsc/`](bsc) and [`bnbconfig.json`](bnbconfig.json). Bridge app: https://bridge.elyon.network/bsc
+
+**Technology stack**: BNB Smart Chain + EVM-compatible chains (Elyon Chain) · Solidity ^0.8.24 · Foundry · OpenZeppelin Contracts 5.7.0 · Next.js + wagmi/viem frontend
+
+**Supported networks**
+
+- **BNB Smart Chain Mainnet** (Chain ID: 56): ELN token and bridge vault
+- **BNB Smart Chain Testnet** (Chain ID: 97): configured for testing in [`bsc/foundry.toml`](bsc/foundry.toml)
+- **Elyon Chain Mainnet** (Chain ID: 55452773): native ELN and the other side of the bridge
+
+**Contract addresses**
+
+| Network | Core Contract | Token Contract | (Optional: Vault / Router / Governance) |
+|---|---|---|---|
+| BNB Mainnet | ElyonBscVault [`0x1d4948908B3e5331738FC86d0BeDF22cf51cCCf1`](https://bscscan.com/address/0x1d4948908B3e5331738FC86d0BeDF22cf51cCCf1) | ElyonToken (ELN) [`0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC`](https://bscscan.com/token/0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC) | Vault: ElyonBscVault |
+| BNB Testnet | not deployed | not deployed | not deployed |
+| Elyon Chain | ElyonBscBridge [`0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC`](https://explorer.elyon.network/address/0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC) | native coin | — |
+
+**Features**
+
+- Fixed-supply BEP-20 ELN (1,000,000,000), with no owner, mint, freeze, blacklist or tax, and EIP-2612 permit
+- 1:1 bridge between BNB Smart Chain and Elyon Chain, with no bridge fee
+- Each lock is paid exactly once, enforced on-chain by a release id per lock
+- Per-transfer and daily limits, a guardian pause, and an automatic halt if the backing ever fails
+- Gas-efficient on BNB Smart Chain
+
 ## What Elyon Chain is
 
 Elyon Chain is an EVM-compatible blockchain with its own validators and its own consensus. Wallets,
@@ -53,6 +83,7 @@ client. On top of that base, the Elyon team built:
 | `dashboard/` | Node dashboard, setup wizard and JSON-RPC proxy (Node.js) |
 | `Explorer/` | Block explorer |
 | `BlocksViewer/` | The service behind blocks.elyon.network |
+| `bsc/` | ELN on BNB Smart Chain: BEP-20 token, the Elyon Chain ⇄ BSC bridge contracts, tests and deployment manifest (Foundry) |
 | `elyon-bot/` | `elyon`, the trading-bot client for ElyonDex: command line and local API, with the key kept on the user's computer |
 | `scripts/setup-node.sh` | Installs and starts a node |
 | `Dockerfile.aposunpchain` | Builds the node image from this source |

@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "deployedAt": "2026-11-26T09:05:30.459Z",
+  "eln": {
+    "name": "Elyon",
+    "symbol": "ELN",
+    "decimals": 18,
+    "totalSupply": "1000000000"
+  },
+  "bsc": {
+    "chainId": 56,
+    "token": "0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC",
+    "tokenTx": "0x9377e833530f75d7c9c592128e7bf8e3238623a5b89eefe5c87dfb15598600f1",
+    "tokenBlock": 135819669,
+    "vault": "0x1d4948908B3e5331738FC86d0BeDF22cf51cCCf1",
+    "vaultTx": "0x62dabc9b22fecfaa065891a6b4985f2a79c7d810d4d685136b430cf0903ab5ad",
+    "vaultBlock": 135819673,
+    "tokenRuntimeCodeHash": "0xeea183479fb108886a7b00e3b59ad346013d037d63782547e83a635a4c4c881f",
+    "vaultRuntimeCodeHash": "0x2450675698642c9c9ca9d25749e914da42f13199db21bb0e45f10b7cf2fbc0b3",
+    "explorer": "https://bscscan.com"
+  },
+  "elyon": {
+    "chainId": 55452773,
+    "bridge": "0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC",
+    "bridgeTx": "0xf4cef042e3c2b62cb9b1488824606af176895c0498de25cdb43cd258abbfcad3",
+    "bridgeBlock": 6446933,
+    "bridgeRuntimeCodeHash": "0xc5436cdb464453d6353818ecc1105518f03be27d38f372e224116c6858db6987",
+    "explorer": "https://explorer.elyon.network"
+  },
+  "roles": {
+    "owner": "0x59E5978558B1cb74acd8a0DF05f6fADbfA06A5fa",
+    "operator": "0xf39f20fc08259B58BfA6aaE4DE6D8b9A69e2278E",
+    "guardian": "0xf39f20fc08259B58BfA6aaE4DE6D8b9A69e2278E"
+  },
+  "limits": {
+    "minLock": "10.0",
+    "maxLock": "1000000.0",
+    "maxRelease": "1000000.0",
+    "dailyReleaseLimit": "2000000.0"
+  },
+  "reserve": {
+    "holder": "0x3E1101D5b8273394C7b0B5B25bD9628cf03dA86E",
+    "note": "BEP-20 ELN at the holder and in the vault is the reserve; everything else on BSC must be backed by native ELN held by the Elyon Chain bridge."
+  },
+  "compiler": {
+    "solc": "0.8.24",
+    "optimizer": true,
+    "runs": 200,
+    "evmVersion": {
+      "bsc": "cancun",
+      "elyon": "istanbul"
+    }
+  }
+}

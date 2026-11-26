@@ -1,0 +1,21 @@
+{
+  "project": "Elyon (ELN)",
+  "description": "BEP-20 ELN and the official bridge between BNB Smart Chain and Elyon Chain",
+  "website": "https://elyon.network",
+  "app": "https://bridge.elyon.network/bsc",
+  "primaryNetwork": "bsc",
+  "networks": {
+    "bsc": { "chainId": 56, "rpc": "https://bsc-dataseed.bnbchain.org", "explorer": "https://bscscan.com" },
+    "bscTestnet": { "chainId": 97, "rpc": "https://data-seed-prebsc-1-s1.bnbchain.org:8545", "explorer": "https://testnet.bscscan.com" }
+  },
+  "contracts": {
+    "bsc": {
+      "ElyonToken": "0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC",
+      "ElyonBscVault": "0x1d4948908B3e5331738FC86d0BeDF22cf51cCCf1"
+    }
+  },
+  "token": { "name": "Elyon", "symbol": "ELN", "decimals": 18, "totalSupply": "1000000000", "standard": "BEP-20", "address": "0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC" },
+  "crossChain": {
+    "elyonChain": { "chainId": 55452773, "rpc": "https://mainnet.elyon.network/rpc", "explorer": "https://explorer.elyon.network", "ElyonBscBridge": "0x3636B57e673f338441d17dF6d6bd9f6BDFC8eABC" }
+  }
+}

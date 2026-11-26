@@ -1,0 +1,19 @@
+name: bsc-contracts
+on:
+  push:
+    paths: ["bsc/**", ".github/workflows/bsc-contracts.yml"]
+  pull_request:
+    paths: ["bsc/**"]
+jobs:
+  foundry:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bsc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: BNB Smart Chain contracts
+        run: forge build && forge test -vv
+      - name: Elyon Chain bridge
+        run: FOUNDRY_PROFILE=elyon forge build && FOUNDRY_PROFILE=elyon forge test -vv

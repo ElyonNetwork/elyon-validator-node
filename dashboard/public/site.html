@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Elyon Chain — The validator economy.</title>
-<meta name="description" content="Elyon Chain — a self-hosted EVM Layer 1 with APOS consensus. Validators stake into the APOS registry, earn admin approval and a public code, and share transaction fees by tier. Delegators fund validator pools by code and earn validator-paid rewards.">
+<meta name="description" content="Elyon Chain — an integrated Layer 2 EVM chain: APOS, its built-in Layer-2 settlement layer, settles every transaction’s fees inside the same block. Validators stake into the APOS registry, earn admin approval and a public code, and share transaction fees by tier. Delegators fund validator pools by code and earn validator-paid rewards.">
 <link rel="icon" href="site-assets/icon.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -248,7 +248,7 @@ img.logo,.logo img,.brand img,.nav img{filter:brightness(0) invert(1) opacity(.9
     <a href="/faucet.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9z"/></svg><span>Faucet</span></a>
     <a href="/leaderboard.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM5 4H3v2a3 3 0 0 0 3 3M19 4h2v2a3 3 0 0 1-3 3"/></svg><span>Leaderboard</span></a>
   </nav>
-  <div class="elx-sb-foot">Elyon Chain · APOS L1</div>
+  <div class="elx-sb-foot">Elyon Chain · APOS Layer 2</div>
 </aside>
 <div class="elx-app">
   <header class="elx-topbar">
@@ -266,7 +266,7 @@ img.logo,.logo img,.brand img,.nav img{filter:brightness(0) invert(1) opacity(.9
 <section class="hero">
   <div class="hero-inner">
     <div>
-      <span class="fx-badge" data-reveal><span class="dot"></span> Self-hosted EVM Layer 1 · APOS consensus</span>
+      <span class="fx-badge" data-reveal><span class="dot"></span> Integrated Layer 2 · APOS settles every block</span>
       <h1 class="fx-display" data-reveal>The validator<br>economy.</h1>
       <p class="sub" data-reveal data-delay="100"><b>Run a node.</b> Build a pool. Share every fee.</p>
       <p class="lead" data-reveal data-delay="200">
@@ -275,6 +275,7 @@ img.logo,.logo img,.brand img,.nav img{filter:brightness(0) invert(1) opacity(.9
         deposits — the larger your cut of the network's transaction fees. Package APR
         accrues daily; delegators earn your published rate, locked in at deposit.
       </p>
+      <p class="lead" data-reveal data-delay="250" style="font-size:.95em"><b>Why Layer 2?</b> Elyon runs in two layers. The EVM executes every transaction; then APOS, the Layer-2 settlement layer built into consensus, settles that block’s fees (the validator’s share and the network treasury’s) before the block is sealed.</p>
       <div class="cta-row" data-reveal data-delay="300">
         <a href="docs.html#validator" class="fx-btn-neo solid"><i class="fa-solid fa-shield-halved"></i> Become a validator</a>
         <a href="owner.html" class="fx-btn-neo"><i class="fa-solid fa-hand-holding-dollar"></i> Delegate to a pool</a>
@@ -481,7 +482,7 @@ sudo bash scripts/setup-node.sh --image elyon-node:local \
 </section>
 
 <footer>
-  <div><img src="site-assets/logo.png" alt="Elyon Chain"> Self-hosted Layer 1 · <a href="owner.html">Delegate</a> · <a href="leaderboard.html">Leaderboard</a> · <a href="docs.html">Docs</a></div>
+  <div><img src="site-assets/logo.png" alt="Elyon Chain"> Integrated Layer 2 · <a href="owner.html">Delegate</a> · <a href="leaderboard.html">Leaderboard</a> · <a href="docs.html">Docs</a></div>
 </footer>
 
 <script>

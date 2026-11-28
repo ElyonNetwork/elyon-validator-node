@@ -93,7 +93,7 @@
     <a href="/faucet.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9z"/></svg><span>Faucet</span></a>
     <a href="/leaderboard.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM5 4H3v2a3 3 0 0 0 3 3M19 4h2v2a3 3 0 0 1-3 3"/></svg><span>Leaderboard</span></a>
   </nav>
-  <div class="elx-sb-foot">Elyon Chain · APOS L1</div>
+  <div class="elx-sb-foot">Elyon Chain · APOS Layer 2</div>
 </aside>
 <div class="elx-app">
   <header class="elx-topbar">
@@ -110,6 +110,7 @@
   <nav class="toc">
     <div class="grp">Get started</div>
     <a href="#intro">Overview</a>
+      <a href="#layer-2">Why Layer 2</a>
     <a href="#network">Add Elyon to your wallet</a>
     <div class="grp">Validators</div>
     <a href="#validator">Become a validator</a>
@@ -130,8 +131,16 @@
 
     <span class="doc-eyebrow"><span class="pulse"></span> Validator &amp; Delegator Docs</span>
     <h1 id="intro">Elyon Chain <span class="grad">Documentation</span></h1>
-    <p class="lede">Everything validators and delegators need to work with Elyon Chain — an EVM Layer-1 running patched Nethermind with APOS (Authorized Proof of Stake) consensus. <b>Run a validator. Build a pool. Share the fees.</b></p>
+    <p class="lede">Everything validators and delegators need to work with Elyon Chain — an integrated Layer 2 EVM chain: patched Nethermind executes every transaction, and APOS (Authorized Proof of Stake), its Layer-2 settlement layer, settles the fees inside consensus. <b>Run a validator. Build a pool. Share the fees.</b></p>
     <div class="note"><b>Tip:</b> click <b>“Save as PDF”</b> (top right) to download any section as a PDF for offline reading or sharing with your team.</div>
+
+    <h2 id="layer-2">Why Elyon is a Layer 2</h2>
+    <p>Elyon Chain runs in two layers in every block:</p>
+    <ul>
+      <li><b>Execution (the EVM base).</b> Transactions, gas, signatures and JSON-RPC behave exactly like Ethereum, so existing wallets and tools work unchanged.</li>
+      <li><b>Layer 2: APOS settlement.</b> After a block’s transactions run and before its state root is sealed, APOS moves each transaction’s priority fee into the APOS registry and credits the validator that relayed it with its tier share; the rest goes to the network treasury. The base fee is burned, as in EIP-1559.</li>
+    </ul>
+    <p>The credits are part of the block’s state root, so every node must compute them identically or reject the block. There is no off-chain settlement service, batch job or claim transaction: the second layer is built into consensus. That is why Elyon is an <b>integrated Layer 2</b>.</p>
 
     <h2 id="network">Add Elyon Chain to your wallet</h2>
     <p>Elyon is EVM-compatible, so MetaMask, Trust Wallet, Rabby, etc. all work. Add the network once:</p>

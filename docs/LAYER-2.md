@@ -5,7 +5,7 @@ Elyon documents its system in two layers. This page says exactly what each one i
 
 ## The two layers
 
-**Layer 1: EVM execution.** Elyon Chain is an EVM-compatible chain with its own validators and its own
+**Base layer: EVM execution.** Elyon Chain is an EVM-compatible chain with its own validators and its own
 consensus. It is a fork of the [Nethermind](https://github.com/NethermindEth/nethermind) Ethereum
 client. Transactions, gas, signatures and JSON-RPC behave like Ethereum, so existing wallets and
 tools work unchanged.
@@ -32,8 +32,8 @@ itself. Operators withdraw their accrued balance from the registry when they wan
 * **There is no bridge-based L2 trust model** behind the chain itself. Bridged assets such as wUSDT
   are issued by a gateway service, which is a separate trust assumption described with the DEX.
 
-A precise short description is: *an independent EVM proof-of-stake chain with a consensus-level fee
-settlement layer that pays RPC operators for the transactions they relay.*
+A precise short description is: *an integrated Layer 2 EVM chain: an independent proof-of-stake EVM base
+with a consensus-level fee settlement layer (APOS) that pays RPC operators for the transactions they relay.*
 
 ## The native token
 

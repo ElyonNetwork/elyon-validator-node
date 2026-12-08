@@ -15,7 +15,7 @@
 
     <div class="card">
       <div class="card-body padded">
-        <p class="muted">Publish the source code for a deployed contract so anyone can read it directly on Elyon Explorer. The submission is stored against the address and surfaced under the <strong>Contract</strong> tab on the address page.</p>
+        <p class="muted">Publish the source code of a deployed contract so anyone can read it on Elyon Explorer. The explorer compiles your source with the official Solidity compiler and compares the result with the code on the chain. It is saved only if both are the same.</p>
 
         <form id="vform">
           <div class="row-2">
@@ -27,24 +27,18 @@
             <div class="field">
               <label>Contract name</label>
               <input id="f-name" type="text" placeholder="MyToken" required>
+              <div class="hint">Exactly as in the source: contract <strong>MyToken</strong> { … }</div>
             </div>
           </div>
 
           <div class="row-2">
             <div class="field">
               <label>Compiler version</label>
-              <input id="f-compiler" type="text" placeholder="v0.8.28+commit.123" required value="v0.8.28">
+              <select id="f-compiler" required><option value="">Loading…</option></select>
             </div>
             <div class="field">
-              <label>License</label>
-              <select id="f-license">
-                <option value="">No license</option>
-                <option>MIT</option>
-                <option>Apache-2.0</option>
-                <option>GPL-3.0</option>
-                <option>BSD-3-Clause</option>
-                <option>Unlicense</option>
-              </select>
+              <label>EVM version</label>
+              <select id="f-evm"><option value="">Find it automatically</option></select>
             </div>
           </div>
 
@@ -58,24 +52,13 @@
             </div>
             <div class="field">
               <label>Optimization runs</label>
-              <input id="f-runs" type="number" value="200" min="1">
+              <input id="f-runs" type="number" value="200" min="0">
             </div>
           </div>
 
           <div class="field">
-            <label>Constructor arguments (ABI-encoded, optional)</label>
-            <input id="f-args" type="text" placeholder="0x000…" class="mono">
-            <div class="hint">Leave blank if the contract had no constructor args.</div>
-          </div>
-
-          <div class="field">
-            <label>Source code (single Solidity file or flattened)</label>
+            <label>Source code (one flattened Solidity file)</label>
             <textarea id="f-source" placeholder="// SPDX-License-Identifier: MIT&#10;pragma solidity ^0.8.28;&#10;&#10;contract MyToken { … }" required></textarea>
-          </div>
-
-          <div class="field">
-            <label>ABI (optional — pasted JSON)</label>
-            <textarea id="f-abi" placeholder='[{ "inputs": [], "name": "name", ... }]' style="min-height:140px"></textarea>
           </div>
 
           <div id="alert"></div>
@@ -91,7 +74,7 @@
 </main>
 
 <script type="module">
-import { renderLayout } from '/js/layout.js?v=2';
+import { renderLayout } from '/js/layout.js?v=3';
 import { api, esc } from '/js/common.js';
 
 await renderLayout('verify');
@@ -99,32 +82,32 @@ await renderLayout('verify');
 const params = new URLSearchParams(location.search);
 if (params.get('addr')) document.getElementById('f-addr').value = params.get('addr');
 
-document.getElementById('vform').addEventListener('submit', async e => {
+const $id = (x) => document.getElementById(x);
+api('/api/contract/compilers').then((c) => {
+  $id('f-compiler').innerHTML = c.compilers.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+  const usual = c.compilers.find((v) => v.startsWith('v0.8.28+')); if (usual) $id('f-compiler').value = usual;
+  $id('f-evm').insertAdjacentHTML('beforeend', [...c.evmVersions].reverse().map((v) => `<option>${esc(v)}</option>`).join(''));
+}).catch(() => { $id('f-compiler').innerHTML = '<option value="">The compiler list could not be loaded. Please reload the page.</option>'; });
+
+$id('vform').addEventListener('submit', async e => {
   e.preventDefault();
-  const alertBox = document.getElementById('alert');
-  alertBox.innerHTML = '<div class="alert"><span class="spin"></span> Submitting…</div>';
-  let abi = null;
-  const abiTxt = document.getElementById('f-abi').value.trim();
-  if (abiTxt) {
-    try { abi = JSON.parse(abiTxt); }
-    catch { alertBox.innerHTML = '<div class="alert err">ABI is not valid JSON.</div>'; return; }
-  }
+  const alertBox = $id('alert'), button = e.target.querySelector('button[type=submit]');
+  alertBox.innerHTML = '<div class="alert"><span class="spin"></span> Compiling your source and comparing it with the chain. This can take up to a minute…</div>';
+  button.disabled = true;
   try {
     const r = await api('/api/contract/verify', { method: 'POST', body: {
-      addr:            document.getElementById('f-addr').value.trim(),
-      name:            document.getElementById('f-name').value.trim(),
-      compilerVersion: document.getElementById('f-compiler').value.trim(),
-      optimization:    document.getElementById('f-opt').value === 'true',
-      optimizationRuns: parseInt(document.getElementById('f-runs').value, 10) || null,
-      license:         document.getElementById('f-license').value || null,
-      sourceCode:      document.getElementById('f-source').value,
-      abi,
-      constructorArgs: document.getElementById('f-args').value.trim() || null,
+      addr:             $id('f-addr').value.trim(),
+      name:             $id('f-name').value.trim(),
+      compilerVersion:  $id('f-compiler').value,
+      evmVersion:       $id('f-evm').value || null,
+      optimization:     $id('f-opt').value === 'true',
+      optimizationRuns: $id('f-opt').value === 'true' ? parseInt($id('f-runs').value, 10) : null,
+      sourceCode:       $id('f-source').value,
     }});
-    alertBox.innerHTML = `<div class="alert ok">Verified. <a href="/address/${esc(r.addr)}">View contract page →</a></div>`;
+    alertBox.innerHTML = `<div class="alert ok">Verified: the source produces the code on the chain. <a href="/address/${esc(r.addr)}">View contract page →</a></div>`;
   } catch (err) {
-    alertBox.innerHTML = `<div class="alert err">${esc(err.message)}</div>`;
-  }
+    alertBox.innerHTML = `<div class="alert err" style="white-space:pre-wrap;overflow-x:auto">${esc(err.message)}</div>`;
+  } finally { button.disabled = false; }
 });
 </script>
 </body>

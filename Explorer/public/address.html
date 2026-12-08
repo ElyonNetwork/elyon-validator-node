@@ -14,7 +14,7 @@
 </main>
 
 <script type="module">
-import { renderLayout } from '/js/layout.js?v=2';
+import { renderLayout } from '/js/layout.js?v=3';
 import { api, esc, fmtNative, fmtGwei, fmtToken, addrLink, txLink, blockLink, timeAgo, statusBadge, methodLabel, short, copyButton } from '/js/common.js';
 import { FEATURED_TOKENS, findFeatured, featuredFor, TOKEN_ISSUER, mountTvWidget } from '/js/tokens.js';
 
@@ -446,16 +446,24 @@ async function renderTab(id, o) {
           </div>
         </div>`;
     } else {
-      const cs = o.contractSource;
+      const cs = { ...o.contractSource, ...(await api('/api/contract/' + addr)) };
+      const how = cs.match_kind === 'full' ? 'The explorer compiled this source: it is exactly the one this contract was deployed from.'
+        : cs.match_kind === 'partial' ? 'The explorer compiled this source: it produces the code on the chain. Comments or file names may differ from the original.'
+        : 'This source was submitted before the explorer compiled submissions itself and has not been checked.';
       host.innerHTML = `
         <div class="card">
           <div class="card-header">
-            <h3>${esc(cs.name)} <span class="badge ok">Verified</span></h3>
-            <div class="tools muted small">Compiler ${esc(cs.compiler_version)} · Optimization ${cs.optimization ? 'on' : 'off'}${cs.optimization_runs ? ` (${cs.optimization_runs} runs)` : ''}${cs.license ? ` · ${esc(cs.license)}` : ''}</div>
+            <h3>${esc(cs.name)} ${cs.match_kind ? '<span class="badge ok">Verified</span>' : '<span class="badge warn">Not checked</span>'}</h3>
+            <div class="tools muted small">Compiler ${esc(cs.compiler_version)} · Optimization ${cs.optimization ? 'on' : 'off'}${cs.optimization && cs.optimization_runs != null ? ` (${Number(cs.optimization_runs)} runs)` : ''}${cs.evm_version ? ` · EVM ${esc(cs.evm_version)}` : ''}${cs.license ? ` · ${esc(cs.license)}` : ''}</div>
           </div>
           <div class="card-body padded">
+            <p class="muted small" style="margin:0 0 12px">${how}</p>
             <div class="source-block">${esc(cs.source_code)}</div>
           </div>
+          <div class="card-header"><h3>ABI</h3></div>
+          <div class="card-body padded"><div class="source-block">${esc(JSON.stringify(cs.abi))}</div></div>
+          ${cs.constructor_args ? `<div class="card-header"><h3>Constructor arguments (ABI-encoded)</h3></div>
+          <div class="card-body padded"><div class="source-block">${esc(cs.constructor_args)}</div></div>` : ''}
         </div>`;
     }
   }

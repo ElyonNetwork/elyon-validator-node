@@ -101,7 +101,7 @@
   }
 </style>
 
-<link rel="stylesheet" href="/elyon-app.css?v=1785923184">
+<link rel="stylesheet" href="/elyon-app.css?v=106">
 </head>
 <body class="elx-shelled">
 <aside class="elx-sidebar" id="elx-sidebar">
@@ -139,7 +139,7 @@
     </div>
   </section>
 
-  <div id="state-undeployed" class="lb-undeployed" style="display:none">Leaderboard contract not deployed yet — admin needs to deploy it from <code>/admin</code>.</div>
+  <div id="state-undeployed" class="lb-undeployed" style="display:none">The ranking has not started on this network yet. It begins when the leaderboard contract goes live.</div>
 
   <div id="lb-podium" class="lb-podium" style="display:none"></div>
   <div id="lb-body" class="lb-list">
@@ -155,7 +155,7 @@
   async function loadState() {
     try {
       state = await fetch('/api/lb/state').then(r => r.json());
-      if (!state.deployed) { $('#state-undeployed').style.display = ''; $('#lb-body').innerHTML=''; return false; }
+      if (!state.deployed) { $('.lb-timer').style.display = 'none'; $('#state-undeployed').style.display = ''; $('#lb-body').innerHTML=''; return false; }
       $('#state-undeployed').style.display = 'none';
       currentMonth = state.currentMonth;
       startCountdown();

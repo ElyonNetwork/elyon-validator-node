@@ -490,7 +490,7 @@ tr:hover td { background: rgba(56,130,255,.05) !important; }
 <link rel="stylesheet" href="/elyon-fx.css?v=1785923184">
 <script defer src="/elyon-fx.js?v=1785923184"></script>
 
-<link rel="stylesheet" href="/elyon-app.css?v=1785923184">
+<link rel="stylesheet" href="/elyon-app.css?v=106">
 
 <style>
 /* ── v8 Validator/Delegator admin components ─────────────────────── */
@@ -533,7 +533,7 @@ tr:hover td { background: rgba(56,130,255,.05) !important; }
 }
 
 /* ── login-gate fix: full-viewport light scrim ───────────────────────
-   elyon-app.css animates .elx-work with a TRANSFORM keyframe (elxRise,
+   elyon-app.css?v=106 animates .elx-work with a TRANSFORM keyframe (elxRise,
    fill-mode:both). While a transform applies, .elx-work becomes the
    containing block + stacking context for position:fixed descendants,
    so the #login-overlay scrim got clipped to the content column (white
@@ -571,7 +571,7 @@ tr:hover td { background: rgba(56,130,255,.05) !important; }
   <button class="nav-btn" data-tabid="credits" data-roles="admin" onclick="switchTab('credits')">Fee Credits</button>
   <button class="nav-btn" data-tabid="bridge" data-roles="admin" onclick="switchTab('bridge')">Bridge</button>
   <button class="nav-btn" data-tabid="settings" data-roles="admin" onclick="switchTab('settings')">Settings</button>
-  <button class="nav-btn" data-roles="admin,operator" onclick="window.open('https://ticketing.elyon.network','_blank')">Support Tickets</button>
+  <button class="nav-btn" data-roles="admin,operator" onclick="window.open('/report.html','_blank')">Support Tickets</button>
   <button class="nav-btn" data-roles="admin,operator" onclick="window.open('/docs.html','_blank')">Docs</button>
   <button class="nav-btn" data-tabid="network" data-roles="admin,operator" onclick="switchTab('network')">Network</button>
   <button class="nav-btn" data-tabid="transfer" data-roles="admin,operator" onclick="switchTab('transfer')">Send ELN</button>

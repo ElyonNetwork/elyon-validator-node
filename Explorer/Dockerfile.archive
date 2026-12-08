@@ -1,4 +1,9 @@
-FROM elyonchain/explorer:latest
-COPY src/db.js src/history-read.mjs src/server.js src/indexer.js src/tx-lookup.js /app/src/
-COPY public/tx.html /app/public/tx.html
+# Layered release on top of the image that is running in production: only the
+# application code changes, node_modules and Caddy stay byte-identical.
+#   docker build -f Dockerfile.archive --build-arg BASE=elyonchain/explorer:<running tag> -t elyonchain/explorer:<new tag> .
+#   ./redeploy.sh elyonchain/explorer:<new tag>
+ARG BASE=elyonchain/explorer:latest
+FROM ${BASE}
+COPY src/ /app/src/
+COPY public/ /app/public/
 COPY db/schema.sql /app/db/schema.sql

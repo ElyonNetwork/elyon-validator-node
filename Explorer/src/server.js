@@ -14,7 +14,11 @@ import { pool, q, q1, norm } from './db.js';
 import { provider, rpc, ERC20_IFACE, checksum, getRevertReason, parseUrelay } from './rpc.js';
 import { startIndexer } from './indexer.js';
 import { txLookup } from './tx-lookup.js';
+import { supply, richlist, startRichlist } from './supply.js';
+import { vesting } from './vesting.js';
 import * as caddy from './caddy.js';
+import { verifyRoutes, visitorKey } from './verify/routes.js';
+import { num, paging, isAddress, isHash, gate, keeper } from './limits.js';
 
 const lookup = txLookup({ pool, q, rpc });
 
@@ -42,8 +46,19 @@ app.use(compression());
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 
-const apiLimiter = rateLimit({ windowMs: 60_000, max: 300, standardHeaders: true, legacyHeaders: false });
+const apiLimiter = rateLimit({ windowMs: 60_000, max: 300, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => visitorKey(req.ip) });
 app.use('/api', apiLimiter);
+
+// Expensive searches share three of the database connections, and shared answers are computed once (limits.js).
+const heavy = gate({ run: 3, mine: 2, perMinute: 60 });
+const keep = keeper();
+const turn = (req, deep, fn) => deep ? heavy(req, fn) : fn();
+const total = (table) => keep('count:' + table, 20_000, async () => Number((await q1(`SELECT COUNT(*)::bigint AS c FROM ${table}`))?.c ?? 0));
+// Route parameters of the API: only real addresses, hashes and block numbers are looked up.
+const check = (name, ok, error) => app.param(name, (req, res, next, v) => !req.path.startsWith('/api/') || ok(v) ? next() : res.status(400).json({ error }));
+check('addr', isAddress, 'bad address');
+check('hash', isHash, 'bad hash');
+check('num', (v) => /^\d{1,12}$/.test(v) || isHash(v), 'bad block number');
 
 // ─── Helpers ─────────────────────────────────────────────────────────
 function withHex(addr) { return addr ? '0x' + addr : null; }
@@ -143,7 +158,7 @@ app.get('/api/stats', async (_req, res) => {
 
 // Daily tx volume for the home-page sparkline.
 app.get('/api/stats/daily', async (req, res) => {
-  const days = Math.min(60, Math.max(1, parseInt(req.query.days || '14', 10)));
+  const days = num(req.query.days, 14, 1, 60);
   const sinceTs = Math.floor(Date.now() / 1000) - days * 86400;
   const rows = await q(`
     SELECT (timestamp / 86400)::bigint * 86400 AS day, COUNT(*)::bigint AS c
@@ -162,47 +177,64 @@ app.get('/api/stats/daily', async (req, res) => {
   res.json({ series });
 });
 
+// ─── ELN supply (listing sites poll these) and the rich list ─────────
+// /api/supply/total, /circulating and /max answer a bare number in ELN, the
+// format CoinMarketCap and CoinGecko read; /api/supply has the breakdown.
+app.get('/api/supply', async (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=60').json(await supply());
+});
+for (const [route, field] of [['total', 'totalSupply'], ['circulating', 'circulatingSupply'], ['max', 'maxSupply']]) {
+  app.get('/api/supply/' + route, async (_req, res) => {
+    const s = await supply();
+    res.set('Cache-Control', 'public, max-age=60').type('text/plain').send(s[field]);
+  });
+}
+app.get('/api/vesting', async (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=60').json(await vesting());
+});
+app.get('/api/richlist', async (req, res) => {
+  const page = num(req.query.page, 0, 0, 1_000_000), limit = num(req.query.limit, 100, 1, 500);
+  res.json(await keep(`rich:${limit}:${page}`, 30_000, () => heavy(req, () => richlist({ limit, page }))));
+});
+
 // ─── Latest blocks / txs (home page feed — limit only, no paging) ────
 app.get('/api/blocks/latest', async (req, res) => {
-  const lim = Math.min(50, parseInt(req.query.limit || '10', 10));
+  const lim = num(req.query.limit, 10, 1, 50);
   const rows = await q('SELECT * FROM blocks ORDER BY number DESC LIMIT $1', [lim]);
   res.json(rows.map(blockRow));
 });
 
 app.get('/api/txs/latest', async (req, res) => {
-  const lim = Math.min(50, parseInt(req.query.limit || '10', 10));
+  const lim = num(req.query.limit, 10, 1, 50);
   const rows = await q('SELECT * FROM txs ORDER BY block_number DESC, tx_index DESC LIMIT $1', [lim]);
   res.json(rows.map(txRow));
 });
 
 // ─── Paginated lists (full list pages) ───────────────────────────────
 app.get('/api/blocks', async (req, res) => {
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim  = Math.min(100, parseInt(req.query.limit || '25', 10));
-  const rows = await q('SELECT * FROM blocks ORDER BY number DESC LIMIT $1 OFFSET $2', [lim, page * lim]);
-  const tot  = await q1('SELECT COUNT(*)::bigint AS c FROM blocks');
-  res.json({ items: rows.map(blockRow), page, limit: lim, total: Number(tot?.c ?? 0) });
+  const { page, limit: lim, offset, deep } = paging(req, 25, 100);
+  const rows = await turn(req, deep, () => q('SELECT * FROM blocks ORDER BY number DESC LIMIT $1 OFFSET $2', [lim, offset]));
+  const tot = await total('blocks');
+  res.json({ items: rows.map(blockRow), page, limit: lim, total: tot });
 });
 
 app.get('/api/txs', async (req, res) => {
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim  = Math.min(100, parseInt(req.query.limit || '25', 10));
-  const rows = await q('SELECT * FROM txs ORDER BY block_number DESC, tx_index DESC LIMIT $1 OFFSET $2', [lim, page * lim]);
-  const tot  = await q1('SELECT COUNT(*)::bigint AS c FROM txs');
-  res.json({ items: rows.map(txRow), page, limit: lim, total: Number(tot?.c ?? 0) });
+  const { page, limit: lim, offset, deep } = paging(req, 25, 100);
+  const rows = await turn(req, deep, () => q('SELECT * FROM txs ORDER BY block_number DESC, tx_index DESC LIMIT $1 OFFSET $2', [lim, offset]));
+  const tot = await total('txs');
+  res.json({ items: rows.map(txRow), page, limit: lim, total: tot });
 });
 
 app.get('/api/token-transfers', async (req, res) => {
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim  = Math.min(100, parseInt(req.query.limit || '25', 10));
-  const rows = await q(`
+  const { page, limit: lim, offset, deep } = paging(req, 25, 100);
+  const rows = await turn(req, deep, () => q(`
     SELECT tt.*, t.name AS token_name, t.symbol, t.decimals
       FROM token_transfers tt
       LEFT JOIN tokens t ON t.addr = tt.token_addr
      ORDER BY tt.block_number DESC, tt.log_index DESC
      LIMIT $1 OFFSET $2
-  `, [lim, page * lim]);
-  const tot = await q1('SELECT COUNT(*)::bigint AS c FROM token_transfers');
+  `, [lim, offset]));
+  const tot = await total('token_transfers');
   res.json({
     items: rows.map(r => ({
       txHash: '0x' + r.tx_hash,
@@ -211,7 +243,7 @@ app.get('/api/token-transfers', async (req, res) => {
       token: { addr: withHex(r.token_addr), name: r.token_name, symbol: r.symbol, decimals: r.decimals },
       from: withHex(r.from_addr), to: withHex(r.to_addr), amount: r.amount,
     })),
-    page, limit: lim, total: Number(tot?.c ?? 0),
+    page, limit: lim, total: tot,
   });
 });
 
@@ -230,16 +262,15 @@ function attestationReader() {
 }
 
 app.get('/api/attestations', async (req, res) => {
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim  = Math.min(100, parseInt(req.query.limit || '25', 10));
-  const rows = await q(`
+  const { page, limit: lim, offset, deep } = paging(req, 25, 100);
+  const rows = await turn(req, deep, () => q(`
     SELECT a.*, b.timestamp, b.extra_data
       FROM urelay_attestations a
       JOIN blocks b ON b.number = a.block_number
      ORDER BY a.block_number DESC, a.id DESC
      LIMIT $1 OFFSET $2
-  `, [lim, page * lim]);
-  const tot = await q1('SELECT COUNT(*)::bigint AS c FROM urelay_attestations');
+  `, [lim, offset]));
+  const tot = await total('urelay_attestations');
   const read = attestationReader();
   res.json({
     items: rows.map(r => {
@@ -251,24 +282,30 @@ app.get('/api/attestations', async (req, res) => {
         timestamp: Number(r.timestamp),
       };
     }),
-    page, limit: lim, total: Number(tot?.c ?? 0),
+    page, limit: lim, total: tot,
   });
 });
 
-app.get('/api/top-accounts', async (req, res) => {
-  const lim = Math.min(200, parseInt(req.query.limit || '100', 10));
-  // Approximate "top accounts" by total tx involvement + last seen.
-  // Native ELN balance would need an RPC call per address; too costly here.
-  const rows = await q(`
-    SELECT a.addr,
-           (SELECT COUNT(*) FROM txs WHERE from_addr = a.addr OR to_addr = a.addr)::bigint AS txs,
-           a.is_contract, a.is_operator, a.is_registered_contract, a.is_registered_token,
-           a.last_seen_block, a.first_seen_block
-      FROM accounts a
-     ORDER BY txs DESC
-     LIMIT $1
-  `, [lim]);
-  res.json({ items: rows.map(r => ({
+// One pass over all transactions instead of a count per account: each account's transactions are the rows it sent plus the rows it
+// received from others, and the archived-only (bot) totals where the history archive exists.
+const topAccounts = () => keep('top-accounts', 600_000, async () => {
+  const sql = (archive) => `
+    SELECT a.addr, c.txs, a.is_contract, a.is_operator, a.is_registered_contract, a.is_registered_token, a.last_seen_block, a.first_seen_block
+      FROM (SELECT addr, SUM(n)::bigint AS txs
+              FROM (SELECT from_addr AS addr, COUNT(*) AS n FROM public.txs GROUP BY from_addr
+                    UNION ALL
+                    SELECT to_addr, COUNT(*) FROM public.txs WHERE to_addr IS NOT NULL AND to_addr <> from_addr GROUP BY to_addr
+                    ${archive ? 'UNION ALL SELECT addr, txs FROM archive_meta.address_stats' : ''}) parts
+             GROUP BY addr ORDER BY txs DESC LIMIT 400) c
+      JOIN accounts a ON a.addr = c.addr
+     ORDER BY c.txs DESC, a.addr LIMIT 200`;
+  let rows;
+  try { ({ rows } = await pool.query(sql(true))); }
+  catch (e) {
+    if (e.code !== '42P01' && e.code !== '3F000') throw e; // no archive totals (testnet)
+    ({ rows } = await pool.query(sql(false)));
+  }
+  return rows.map((r) => ({
     addr: '0x' + r.addr,
     txs: Number(r.txs),
     isContract: r.is_contract,
@@ -277,19 +314,21 @@ app.get('/api/top-accounts', async (req, res) => {
     isRegisteredToken: r.is_registered_token,
     lastSeenBlock: r.last_seen_block ? Number(r.last_seen_block) : null,
     firstSeenBlock: r.first_seen_block ? Number(r.first_seen_block) : null,
-  })) });
+  }));
+});
+app.get('/api/top-accounts', async (req, res) => {
+  res.json({ items: (await topAccounts()).slice(0, num(req.query.limit, 100, 1, 200)) });
 });
 
 app.get('/api/verified-contracts', async (req, res) => {
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim  = Math.min(100, parseInt(req.query.limit || '50', 10));
-  const rows = await q(`
-    SELECT addr, name, compiler_version, optimization, optimization_runs, license, verified_at
+  const { page, limit: lim, offset, deep } = paging(req, 50, 100);
+  const rows = await turn(req, deep, () => q(`
+    SELECT addr, name, compiler_version, optimization, optimization_runs, license, match_kind, verified_at
       FROM contract_sources
      ORDER BY verified_at DESC
      LIMIT $1 OFFSET $2
-  `, [lim, page * lim]);
-  const tot = await q1('SELECT COUNT(*)::bigint AS c FROM contract_sources');
+  `, [lim, offset]));
+  const tot = await total('contract_sources');
   res.json({
     items: rows.map(r => ({
       addr: '0x' + r.addr,
@@ -298,22 +337,25 @@ app.get('/api/verified-contracts', async (req, res) => {
       optimization: r.optimization,
       optimizationRuns: r.optimization_runs,
       license: r.license,
+      match: r.match_kind,
       verifiedAt: r.verified_at,
     })),
-    page, limit: lim, total: Number(tot?.c ?? 0),
+    page, limit: lim, total: tot,
   });
 });
 
 // Broadcast a raw signed transaction via the chain RPC.
 app.post('/api/broadcast', async (req, res) => {
   const { rawTx } = req.body || {};
-  if (typeof rawTx !== 'string' || !rawTx.startsWith('0x'))
-    return res.status(400).json({ error: 'rawTx (0x-prefixed hex) required' });
+  if (typeof rawTx !== 'string' || !/^0x([0-9a-fA-F]{2}){20,131072}$/.test(rawTx))
+    return res.status(400).json({ error: 'rawTx must be a signed transaction in hex, starting with 0x' });
   try {
-    const hash = await rpc('eth_sendRawTransaction', [rawTx]);
+    const hash = await rpc('eth_sendRawTransaction', [rawTx], { retries: 0 });
     res.json({ ok: true, hash });
   } catch (e) {
-    res.status(400).json({ error: e?.shortMessage || e?.message || String(e) });
+    const said = e?.info?.error?.message || e?.error?.message;
+    if (!said) { console.warn('[broadcast]', e?.code || e?.name); return res.status(503).json({ error: 'The node could not be reached. Please try again.' }); }
+    res.status(400).json({ error: String(said).slice(0, 300) });
   }
 });
 
@@ -326,20 +368,29 @@ app.get('/api/blocks/:num', async (req, res) => {
   } else {
     r = await q1('SELECT * FROM blocks WHERE hash = $1', [norm(num)]);
   }
-  if (!r) return res.status(404).json({ error: 'block not found' });
+  let archived = false;
+  if (!r) {
+    const chain = await lookup.blockFromChain(num);
+    if (!chain) return res.status(404).json({ error: 'block not found' });
+    ({ row: r, archived } = chain);
+  } else {
+    archived = Number(r.number) < await lookup.archiveFloor();
+  }
   const txs = await q('SELECT * FROM txs WHERE block_number = $1 ORDER BY tx_index ASC', [r.number]);
-  res.json({ block: blockRow(r), txs: txs.map(txRow) });
+  // Bot-only transactions older than the bot retention window live in the
+  // verified backup archive; they are counted, not listed.
+  const archivedTxs = archived ? Math.max(0, Number(r.tx_count) - txs.length) : 0;
+  res.json({ block: blockRow(r), txs: txs.map(txRow), archivedTxs });
 });
 
 // Pagination of txs inside a block.
 app.get('/api/blocks/:num/txs', async (req, res) => {
   const num = parseInt(req.params.num, 10);
   if (!Number.isFinite(num)) return res.status(400).json({ error: 'bad block number' });
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim = Math.min(100, parseInt(req.query.limit || '25', 10));
-  const txs = await q(
+  const { page, limit: lim, offset, deep } = paging(req, 25, 100);
+  const txs = await turn(req, deep, () => q(
     'SELECT * FROM txs WHERE block_number = $1 ORDER BY tx_index ASC LIMIT $2 OFFSET $3',
-    [num, lim, page * lim]);
+    [num, lim, offset]));
   res.json({ items: txs.map(txRow), page, limit: lim });
 });
 
@@ -482,9 +533,9 @@ app.get('/api/address/:addr', async (req, res) => {
   } catch {}
   const isContract = code && code !== '0x';
   const token = isContract ? await q1('SELECT * FROM tokens WHERE addr = $1', [a]) : null;
-  const source = isContract ? await q1('SELECT addr, name, compiler_version, optimization, optimization_runs, license, verified_at FROM contract_sources WHERE addr = $1', [a]) : null;
+  const source = isContract ? await q1('SELECT addr, name, compiler_version, evm_version, optimization, optimization_runs, license, match_kind, verified_at FROM contract_sources WHERE addr = $1', [a]) : null;
   // Tx counters
-  const counts = await addressCounts(a);
+  const counts = await keep('counts:' + a, 20_000, () => heavy(req, () => addressCounts(a)));
   res.json({
     address:    '0x' + a,
     isContract,
@@ -513,28 +564,26 @@ app.get('/api/address/:addr', async (req, res) => {
 app.get('/api/address/:addr/txs', async (req, res) => {
   const a = norm(req.params.addr);
   if (!a) return res.status(400).json({ error: 'bad address' });
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim = Math.min(100, parseInt(req.query.limit || '25', 10));
-  const rows = await q(
+  const { page, limit: lim, offset, deep } = paging(req, 25, 100);
+  const rows = await turn(req, deep, () => q(
     `SELECT * FROM txs WHERE from_addr = $1 OR to_addr = $1
      ORDER BY block_number DESC, tx_index DESC LIMIT $2 OFFSET $3`,
-    [a, lim, page * lim]);
+    [a, lim, offset]));
   res.json({ items: rows.map(txRow), page, limit: lim });
 });
 
 app.get('/api/address/:addr/transfers', async (req, res) => {
   const a = norm(req.params.addr);
   if (!a) return res.status(400).json({ error: 'bad address' });
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim = Math.min(100, parseInt(req.query.limit || '25', 10));
-  const rows = await q(
+  const { page, limit: lim, offset, deep } = paging(req, 25, 100);
+  const rows = await turn(req, deep, () => q(
     `SELECT tt.*, t.symbol, t.decimals, t.name AS token_name
        FROM token_transfers tt
        LEFT JOIN tokens t ON t.addr = tt.token_addr
       WHERE tt.from_addr = $1 OR tt.to_addr = $1
       ORDER BY tt.block_number DESC, tt.log_index DESC
       LIMIT $2 OFFSET $3`,
-    [a, lim, page * lim]);
+    [a, lim, offset]));
   res.json({
     items: rows.map(r => ({
       txHash: '0x' + r.tx_hash,
@@ -552,12 +601,11 @@ app.get('/api/address/:addr/transfers', async (req, res) => {
 app.get('/api/address/:addr/relayed', async (req, res) => {
   const a = norm(req.params.addr);
   if (!a) return res.status(400).json({ error: 'bad address' });
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const lim = Math.min(100, parseInt(req.query.limit || '25', 10));
-  const rows = await q(
+  const { page, limit: lim, offset, deep } = paging(req, 25, 100);
+  const rows = await turn(req, deep, () => q(
     `SELECT * FROM txs WHERE relayer = $1
       ORDER BY block_number DESC, tx_index DESC LIMIT $2 OFFSET $3`,
-    [a, lim, page * lim]);
+    [a, lim, offset]));
   res.json({ items: rows.map(txRow), page, limit: lim });
 });
 
@@ -565,7 +613,7 @@ app.get('/api/address/:addr/holdings', async (req, res) => {
   const a = norm(req.params.addr);
   if (!a) return res.status(400).json({ error: 'bad address' });
   // Compute net balances from transfer history (avoids per-token balanceOf calls).
-  const rows = await q(`
+  const rows = await keep('holdings:' + a, 15_000, () => heavy(req, () => q(`
     WITH net AS (
       SELECT token_addr, SUM(CASE WHEN to_addr   = $1 THEN amount ELSE 0 END
                             - CASE WHEN from_addr = $1 THEN amount ELSE 0 END) AS balance
@@ -578,7 +626,7 @@ app.get('/api/address/:addr/holdings', async (req, res) => {
      WHERE n.balance > 0
      ORDER BY n.balance DESC
      LIMIT 200
-  `, [a]);
+  `, [a])));
   res.json({ items: rows.map(r => ({
     token: { addr: withHex(r.token_addr), name: r.name, symbol: r.symbol, decimals: r.decimals },
     balance: r.balance,
@@ -592,10 +640,10 @@ app.get('/api/address/:addr/holdings', async (req, res) => {
 app.get('/api/token/:addr/holders', async (req, res) => {
   const a = norm(req.params.addr);
   if (!a) return res.status(400).json({ error: 'bad address' });
-  const lim = Math.min(500, parseInt(req.query.limit || '100', 10));
-  const exclude = norm(req.query.exclude || '');
+  const lim = num(req.query.limit, 100, 1, 500);
+  const exclude = isAddress(req.query.exclude) ? norm(req.query.exclude) : null;
   const tok = await q1('SELECT decimals, symbol, total_supply FROM tokens WHERE addr = $1', [a]);
-  const rows = await q(`
+  const rows = await keep(`holders:${a}:${lim}:${exclude || ''}`, 60_000, () => heavy(req, () => q(`
     WITH net AS (
       SELECT holder, SUM(amt) AS balance FROM (
         SELECT to_addr   AS holder,  amount AS amt FROM token_transfers WHERE token_addr = $1
@@ -609,7 +657,7 @@ app.get('/api/token/:addr/holders', async (req, res) => {
        ${exclude ? 'AND holder <> $3' : ''}
      ORDER BY balance DESC
      LIMIT $2
-  `, exclude ? [a, lim, exclude] : [a, lim]);
+  `, exclude ? [a, lim, exclude] : [a, lim])));
   const supply = tok?.total_supply ? BigInt(tok.total_supply) : 0n;
   res.json({
     decimals: tok?.decimals ?? 18,
@@ -623,57 +671,35 @@ app.get('/api/token/:addr/holders', async (req, res) => {
   });
 });
 
-// ELN spot price in USDT, read live from the ELN/USDT DEX pair (Uniswap-V2
-// style: getReserves/token0/token1). price = USDT_reserve / ELN_reserve,
-// decimal-adjusted. Cached 10s to avoid hammering the RPC.
-const ELN_USDT_PAIR = '0xc7E38a117eA87Fb69610101aDFd4b556D18D188D';
-const USDT_TOKEN_ADDR = '0x4A0BCE713e45B09353AADf320AFB14B46e143b19';
-let _elnPriceCache = { at: 0, data: null };
+// ELN price in USDT from one Uniswap-V2 style pair. Only the pair named in the settings (ELN_PRICE_PAIR) counts, and only while it has real
+// liquidity and was traded within a day: a thin or forgotten pool is no price, and anybody could move it. Otherwise there is none.
+const NO_PRICE = { priceUsdt: null, available: false };
 app.get('/api/eln-price', async (_req, res) => {
   try {
-    if (_elnPriceCache.data && Date.now() - _elnPriceCache.at < 10_000) {
-      return res.json(_elnPriceCache.data);
-    }
-    const pairAbi = [
-      'function getReserves() view returns (uint112 r0, uint112 r1, uint32 ts)',
-      'function token0() view returns (address)',
-      'function token1() view returns (address)',
-    ];
-    const ercAbi = ['function decimals() view returns (uint8)', 'function symbol() view returns (string)'];
-    const pair = new ethers.Contract(ELN_USDT_PAIR, pairAbi, provider);
-    const [t0, t1, r] = await Promise.all([pair.token0(), pair.token1(), pair.getReserves()]);
-    const usdt = USDT_TOKEN_ADDR.toLowerCase();
-    let usdtRes, elnRes, elnToken;
-    if (t0.toLowerCase() === usdt)      { usdtRes = r[0]; elnRes = r[1]; elnToken = t1; }
-    else if (t1.toLowerCase() === usdt) { usdtRes = r[1]; elnRes = r[0]; elnToken = t0; }
-    else throw new Error('pair does not include USDT');
-    const eln = new ethers.Contract(elnToken, ercAbi, provider);
-    const elnDec = Number(await eln.decimals());
-    const usdtAmt = Number(ethers.formatUnits(usdtRes, 6));
-    const elnAmt = Number(ethers.formatUnits(elnRes, elnDec));
-    const price = elnAmt > 0 ? usdtAmt / elnAmt : 0;
-    const data = {
-      priceUsdt: price,
-      pair: ELN_USDT_PAIR,
-      elnToken,
-      liquidityUsdt: usdtAmt,
-      updatedAt: new Date().toISOString(),
-    };
-    _elnPriceCache = { at: Date.now(), data };
-    res.json(data);
+    res.json(await keep('eln-price', 10_000, async () => {
+      if (!isAddress(config.pricePair)) return NO_PRICE;
+      const pair = new ethers.Contract(config.pricePair, ['function getReserves() view returns (uint112 r0, uint112 r1, uint32 ts)', 'function token0() view returns (address)', 'function token1() view returns (address)'], provider);
+      const [t0, t1, r] = await Promise.all([pair.token0(), pair.token1(), pair.getReserves()]), usdt = config.priceUsdt.toLowerCase(), first = t0.toLowerCase() === usdt;
+      if (!first && t1.toLowerCase() !== usdt) return NO_PRICE;
+      const elnToken = first ? t1 : t0, meta = (a) => new ethers.Contract(a, ['function decimals() view returns (uint8)'], provider).decimals();
+      const [usdtDec, elnDec] = await Promise.all([meta(config.priceUsdt), meta(elnToken)]);
+      const usdtAmt = Number(ethers.formatUnits(first ? r[0] : r[1], usdtDec)), elnAmt = Number(ethers.formatUnits(first ? r[1] : r[0], elnDec)), tradedAt = Number(r[2]) * 1000;
+      if (!(elnAmt > 0) || usdtAmt < config.priceMinLiquidity || Date.now() - tradedAt > 86_400_000) return NO_PRICE;
+      return { priceUsdt: usdtAmt / elnAmt, available: true, pair: config.pricePair, elnToken, liquidityUsdt: usdtAmt, tradedAt: new Date(tradedAt).toISOString(), updatedAt: new Date().toISOString() };
+    }));
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.warn('[eln-price]', e?.code || e?.name);
+    res.status(503).json({ error: 'The price is not available right now.' });
   }
 });
 
 // ─── Tokens directory ───────────────────────────────────────────────
 app.get('/api/tokens', async (req, res) => {
-  const lim = Math.min(100, parseInt(req.query.limit || '50', 10));
-  const page = Math.max(0, parseInt(req.query.page || '0', 10));
-  const rows = await q(
+  const { page, limit: lim, offset, deep } = paging(req, 50, 100);
+  const rows = await turn(req, deep, () => q(
     `SELECT t.*, a.is_registered_token FROM tokens t LEFT JOIN accounts a ON a.addr = t.addr
       ORDER BY t.transfers DESC, t.holders DESC LIMIT $1 OFFSET $2`,
-    [lim, page * lim]);
+    [lim, offset]));
   res.json({ items: rows.map(r => ({
     addr: '0x' + r.addr, name: r.name, symbol: r.symbol, decimals: r.decimals,
     totalSupply: r.total_supply, holders: r.holders, transfers: r.transfers,
@@ -686,12 +712,14 @@ app.post('/api/tokens/:addr/enrich', async (req, res) => {
   const a = norm(req.params.addr);
   if (!a) return res.status(400).json({ error: 'bad address' });
   try {
-    const [nm, sy, dc, ts] = await Promise.all([
+    const short = (v, n) => v == null ? null : String(v).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '').slice(0, n);
+    let [nm, sy, dc, ts] = await heavy(req, () => Promise.all([
       provider.call({ to: '0x' + a, data: ERC20_IFACE.encodeFunctionData('name') }).then(x => ERC20_IFACE.decodeFunctionResult('name', x)[0]).catch(() => null),
       provider.call({ to: '0x' + a, data: ERC20_IFACE.encodeFunctionData('symbol') }).then(x => ERC20_IFACE.decodeFunctionResult('symbol', x)[0]).catch(() => null),
       provider.call({ to: '0x' + a, data: ERC20_IFACE.encodeFunctionData('decimals') }).then(x => Number(ERC20_IFACE.decodeFunctionResult('decimals', x)[0])).catch(() => 18),
       provider.call({ to: '0x' + a, data: ERC20_IFACE.encodeFunctionData('totalSupply') }).then(x => ERC20_IFACE.decodeFunctionResult('totalSupply', x)[0].toString()).catch(() => null),
-    ]);
+    ]));
+    nm = short(nm, 120); sy = short(sy, 40); dc = Number.isInteger(dc) && dc >= 0 && dc <= 255 ? dc : 18;
     if (!nm && !sy) return res.status(400).json({ error: 'not an ERC-20' });
     await q(`
       INSERT INTO tokens (addr, name, symbol, decimals, total_supply)
@@ -701,17 +729,20 @@ app.post('/api/tokens/:addr/enrich', async (req, res) => {
             decimals = EXCLUDED.decimals, total_supply = EXCLUDED.total_supply
     `, [a, nm, sy, dc, ts]);
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { console.warn('[enrich]', e?.code || e?.name); res.status(503).json({ error: 'The token could not be read right now.' }); }
 });
 
 // ─── Search ─────────────────────────────────────────────────────────
 app.get('/api/search', async (req, res) => {
-  const q0 = String(req.query.q || '').trim();
+  const q0 = String(req.query.q || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
   if (!q0) return res.json({ kind: 'empty', results: [] });
   // Block number
-  if (/^\d+$/.test(q0)) {
+  if (/^\d{1,12}$/.test(q0)) {
     const r = await q1('SELECT number FROM blocks WHERE number = $1', [parseInt(q0, 10)]);
     if (r) return res.json({ kind: 'block', target: '/block/' + r.number });
+    // Bot-only blocks past the retention window are shown from the node.
+    const chain = await lookup.blockFromChain(q0);
+    if (chain) return res.json({ kind: 'block', target: '/block/' + chain.row.number });
   }
   // Tx hash
   if (/^0x[0-9a-f]{64}$/i.test(q0)) {
@@ -731,12 +762,13 @@ app.get('/api/search', async (req, res) => {
     SELECT addr, name, symbol FROM tokens
      WHERE LOWER(symbol) = LOWER($1) OR LOWER(name) LIKE LOWER($2)
      ORDER BY transfers DESC LIMIT 10
-  `, [q0, '%' + q0 + '%']);
+  `, [q0, '%' + q0.replace(/[\\%_]/g, '\\$&') + '%']);
   if (tok.length) return res.json({ kind: 'tokens', results: tok.map(t => ({ addr: '0x' + t.addr, name: t.name, symbol: t.symbol })) });
   res.json({ kind: 'unknown', results: [] });
 });
 
 // ─── Contract verify ────────────────────────────────────────────────
+app.get('/api/contract/compilers', (req, res) => verifier.compilers(req, res));
 app.get('/api/contract/:addr', async (req, res) => {
   const a = norm(req.params.addr);
   const r = await q1('SELECT * FROM contract_sources WHERE addr = $1', [a]);
@@ -745,40 +777,17 @@ app.get('/api/contract/:addr', async (req, res) => {
   res.json(r);
 });
 
-app.post('/api/contract/verify', async (req, res) => {
-  const { addr, name, compilerVersion, optimization, optimizationRuns, license, sourceCode, abi, constructorArgs } = req.body || {};
-  const a = norm(addr);
-  if (!a) return res.status(400).json({ error: 'address required' });
-  if (!sourceCode || sourceCode.length < 10) return res.status(400).json({ error: 'source code required' });
-  if (!name) return res.status(400).json({ error: 'contract name required' });
-  if (!compilerVersion) return res.status(400).json({ error: 'compiler version required' });
-  let code = '0x';
-  try { code = await rpc('eth_getCode', ['0x' + a, 'latest']); } catch {}
-  if (!code || code === '0x') return res.status(400).json({ error: 'address has no bytecode' });
-  // We deliberately accept submissions without running a full solc match —
-  // the source is stored and surfaced under the Contract tab. The chain
-  // dashboard's verifier can flag mismatches; first-pass is honour-system.
-  await q(`
-    INSERT INTO contract_sources (
-      addr, name, compiler_version, optimization, optimization_runs,
-      license, source_code, abi, bytecode, constructor_args)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-    ON CONFLICT (addr) DO UPDATE
-      SET name = EXCLUDED.name, compiler_version = EXCLUDED.compiler_version,
-          optimization = EXCLUDED.optimization, optimization_runs = EXCLUDED.optimization_runs,
-          license = EXCLUDED.license, source_code = EXCLUDED.source_code,
-          abi = EXCLUDED.abi, bytecode = EXCLUDED.bytecode,
-          constructor_args = EXCLUDED.constructor_args,
-          verified_at = NOW()
-  `, [
-    a, name, compilerVersion, !!optimization, optimizationRuns || null,
-    license || null, sourceCode, abi ? JSON.stringify(abi) : null, code, constructorArgs || null,
-  ]);
-  await q('UPDATE accounts SET is_contract = TRUE WHERE addr = $1', [a]);
-  res.json({ ok: true, addr: '0x' + a });
-});
+// Compiles the submitted source and saves it only if it produces the code on the chain (src/verify).
+const verifyLimits = [
+  rateLimit({ windowMs: 10 * 60_000, max: 10, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => visitorKey(req.ip), message: { error: 'Too many verifications from your connection. Please try again in 10 minutes.' } }),
+  rateLimit({ windowMs: 60 * 60_000, max: 120, standardHeaders: false, legacyHeaders: false, keyGenerator: () => 'everybody', message: { error: 'Verification is very busy at the moment. Please try again later.' } }),
+];
+const verifier = verifyRoutes({ q, q1, rpc });
+app.post('/api/contract/verify', ...verifyLimits, verifier.submit);
 
 // ─── Admin auth + custom domain ─────────────────────────────────────
+// Only for installations without a reverse proxy in front. Ours has one, so this stays off: no sign-in, nothing to attack.
+app.use(['/api/admin', '/admin', '/admin.html'], (_req, res, next) => (config.adminEnabled ? next() : res.status(404).json({ error: 'not found' })));
 app.post('/api/admin/login', (req, res) => {
   const { password } = req.body || {};
   if (password !== config.adminPassword) return res.status(401).json({ error: 'bad password' });
@@ -835,6 +844,9 @@ app.use((req, res, next) => {
   if (p === '/tokens')           return res.sendFile(path.join(PUBLIC_DIR, 'tokens.html'));
   if (p === '/token-transfers')  return res.sendFile(path.join(PUBLIC_DIR, 'token-transfers.html'));
   if (p === '/top-accounts')     return res.sendFile(path.join(PUBLIC_DIR, 'top-accounts.html'));
+  if (p === '/richlist' || p === '/accounts') return res.sendFile(path.join(PUBLIC_DIR, 'richlist.html'));
+  if (p === '/vesting')          return res.sendFile(path.join(PUBLIC_DIR, 'vesting.html'));
+  if (p === '/vesting/fund')     return res.sendFile(path.join(PUBLIC_DIR, 'vesting-fund.html'));
   if (p === '/verified-contracts') return res.sendFile(path.join(PUBLIC_DIR, 'verified-contracts.html'));
   if (p === '/attestations')     return res.sendFile(path.join(PUBLIC_DIR, 'attestations.html'));
   if (p === '/broadcast-tx')     return res.sendFile(path.join(PUBLIC_DIR, 'broadcast-tx.html'));
@@ -854,6 +866,9 @@ app.use(express.static(PUBLIC_DIR, {
 
 app.use((err, _req, res, next) => {
   if (res.headersSent) return next(err);
+  // a malformed or oversized request is the sender's mistake, not an outage
+  if (err.type && err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.status === 413 ? 'The request is too large.' : 'The request is not valid JSON.' });
+  if (err.busy) return res.status(err.status).set('Retry-After', err.status === 429 ? '60' : '10').json({ error: err.message, code: 'BUSY' });
   console.warn('[request] data lookup failed:', err.code || err.name || 'unknown');
   res.status(503).set('Retry-After', '10').json({
     error: 'Data is temporarily unavailable. Please retry.',
@@ -892,5 +907,6 @@ async function ensureSchema() {
     console.log(`[server] Elyon Explorer listening on :${config.port}`);
   });
   if (config.indexer.enabled) startIndexer().catch(e => console.warn('[indexer] crashed', e));
+  if (process.env.RICHLIST_ENABLED !== 'false') startRichlist();
   caddy.autoStart(config.port).catch(() => {});
 })();

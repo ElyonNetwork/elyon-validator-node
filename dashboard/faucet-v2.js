@@ -237,8 +237,9 @@ function mountFaucet(app, ctx) {
     } catch (e) {
       guard.abort(g);
       const msg = e.message || String(e);
-      const friendly = /insufficient funds/i.test(msg) ? 'faucet wallet is temporarily out of ELN — please notify the admin' : msg;
-      res.status(500).json({ error: friendly });
+      const empty = /insufficient funds/i.test(msg);
+      console.warn('[faucet-v2] claim failed:', msg);
+      res.status(503).json({ error: empty ? 'The faucet is out of test ELN for the moment. Please try again later.' : 'The faucet could not send right now. Please try again in a moment.', reason: empty ? 'faucet_empty' : 'send_failed' });
     }
   });
 

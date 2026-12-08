@@ -53,8 +53,10 @@ See [FEES-AND-REWARDS.md](FEES-AND-REWARDS.md) and [LAYER-2.md](LAYER-2.md).
 | `StakingContract` | Validator set and stakes | `0x04250541308a1d1c633de3d435e361402505cf29` |
 | `UNPRegistry` | Validators' registration, fee accounting, staking packages, delegation | `0x669f32c7590057398753ae21f15b3dab1e80d4cd` |
 | `APOSPointer` | Points the client to the current registry, with a 24-hour timelock on changes (see SC-5 in [SECURITY.md](../SECURITY.md)) | `0xaac39663a4aff8f6e20f1bd2c186a941ac9effb1` |
+| `ElyonContractRegistry` | Contract owners' and token issuers' share of the priority fee | `0xf098ddd92bc4b6aa994d362378f53ad8158006fd` |
 
-The deployed bytecode of these three contracts was compared with a compile of this source and matches.
+The deployed bytecode of these contracts was compared with a compile of this source and matches. Each one also has a
+verified page on the [explorer](https://explorer.elyon.network/verified-contracts), which compiles and compares by itself.
 
 ## Explorer and live blocks
 

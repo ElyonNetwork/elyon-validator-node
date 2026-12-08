@@ -10,6 +10,7 @@ const fs   = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
+const guard = require('./guard');
 
 // BigInt JSON serialization
 BigInt.prototype.toJSON = function () { return this.toString(); };
@@ -53,22 +54,14 @@ const API_RATE_MAX = parseInt(process.env.API_RATE_MAX || '300', 10);
 const API_RATE_HEAVY_MAX = parseInt(process.env.API_RATE_HEAVY_MAX || '20', 10);
 const API_RATE_HEAVY = /^\/api\/(wallet\/transactions\/|apos\/(delegators|my-delegations|discover-pointer)(\/|$))/;
 const API_RATE_EXEMPT = /^\/api\/(rpc$|faucet\/v2\/|internal\/relayer-attestation$)/;
-const _apiRate = new Map();
+const _apiRate = { heavy: guard.hitLimit(API_RATE_HEAVY_MAX, API_RATE_WINDOW_MS), other: guard.hitLimit(API_RATE_MAX, API_RATE_WINDOW_MS) };
 app.use((req, res, next) => {
-  if (!req.path.startsWith('/api/') || API_RATE_EXEMPT.test(req.path)) return next();
-  const ip = rpcClientIp(req);
-  if (!ip || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$)/.test(ip)) return next();
-  const heavy = API_RATE_HEAVY.test(req.path);
-  const key = (heavy ? 'h:' : 'a:') + ip;
-  const now = Date.now();
-  let r = _apiRate.get(key);
-  if (!r || now - r.windowStart > API_RATE_WINDOW_MS) r = { count: 0, windowStart: now };
-  r.count += 1;
-  _apiRate.set(key, r);
-  if (_apiRate.size > 50_000) {
-    for (const [k, v] of _apiRate) if (now - v.windowStart > API_RATE_WINDOW_MS) _apiRate.delete(k);
-  }
-  if (r.count > (heavy ? API_RATE_HEAVY_MAX : API_RATE_MAX)) return res.status(429).json({ error: 'too many requests' });
+  const p = req.path.toLowerCase(); // Express matches routes without regard to case
+  if (!p.startsWith('/api/') || API_RATE_EXEMPT.test(p)) return next();
+  const ip = guard.clientIp(req);
+  if (guard.isPrivate(ip)) return next();
+  const heavy = API_RATE_HEAVY.test(p.replace(/^\/api\/proxy(?=\/api\/)/, ''));
+  if (!(heavy ? _apiRate.heavy : _apiRate.other).take(guard.visitorKey(ip))) return res.status(429).json({ error: 'too many requests', code: 'limit' });
   next();
 });
 const _bigJson = express.json({ limit: '50mb' });
@@ -95,6 +88,14 @@ app.use((err, req, res, next) => {
   }
   return next(err);
 });
+
+// Rules for visitors (guard.js): malformed route parameters are a 400, an official node takes nobody's private key, and
+// the text of an internal error stays in the log. "Public" is a node that is set up and serves others, so not an operator's.
+const isSignedIn = (req) => isProtectedMode() && isValidToken(getToken(req));
+const isPublicNode = () => isProtectedMode() && String(config?.role || process.env.NODE_ROLE || 'admin').toLowerCase() !== 'operator';
+guard.installParams(app, (a) => Web3.utils.toChecksumAddress(a));
+app.use('/api', guard.publicErrors({ isPublicNode, isSignedIn }));
+app.use(guard.refuseKeys({ isPublicNode, isSignedIn }));
 
 // v7.0.9 (re-audit MEDIUM-2): security headers. The dashboard handles admin
 // keys, change-password, faucet, wallet send-native — any stored XSS would
@@ -174,6 +175,12 @@ app.get('/', (req, res, next) => {
   if (fs.existsSync(indexPath)) return res.sendFile(indexPath);
   next();
 });
+// Where to report a security problem (RFC 9116), on the official nodes.
+app.get('/.well-known/security.txt', (req, res, next) => {
+  if (!isPublicNode()) return next();
+  const host = config?.networkType === 'mainnet' ? 'mainnet.elyon.network' : String(process.env.ADMIN_URL || 'https://testnet.elyon.network').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`Contact: https://${host}/report.html#security\nExpires: ${new Date(Date.now() + 180 * 86400_000).toISOString().slice(0, 10)}T00:00:00Z\nPolicy: https://github.com/ElyonNetwork/elyon-validator-node/blob/master/SECURITY.md\nPreferred-Languages: en\nCanonical: https://${host}/.well-known/security.txt\n`);
+});
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.get('/setup', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
@@ -247,6 +254,12 @@ const P2P_PORT = String(parseInt(process.env.P2P_PORT || '30303', 10) || 30303);
 const EXTRA_STATIC_PEERS = String(process.env.STATIC_PEERS || '')
   .split(',').map(s => s.trim()).filter(s => /^enode:\/\/[0-9a-fA-F]{128}@[^:\s]+:\d+$/.test(s));
 const RPC_PROXY_PORT = parseInt(process.env.RPC_PROXY_PORT || '8545');
+// Second layer under the limits of the RPC proxy: a simulated call gets one block's worth of gas at most, and simulations and
+// log searches never take more than these many processor cores from block processing.
+const RPC_CEILINGS = [
+  '--JsonRpc.GasCap', String(parseInt(process.env.RPC_GAS_CAP || '50000000', 10)),
+  '--JsonRpc.EthModuleConcurrentInstances', String(parseInt(process.env.RPC_CALL_CORES || String(Math.max(2, Math.min(12, Math.floor(require('os').cpus().length / 2)))), 10)),
+];
 let   RPC_URL    = process.env.RPC_URL || `http://127.0.0.1:${NETHERMIND_INTERNAL_RPC_PORT}`;
 const DATA_DIR   = process.env.DATA_DIR || path.join(__dirname, 'data');
 const NM_PATH    = process.env.NETHERMIND_PATH || '/nethermind';
@@ -269,40 +282,8 @@ const FEEDBACK_IMG_DIR = path.join(FEEDBACK_DIR, 'img');
 const FEEDBACK_INDEX   = path.join(FEEDBACK_DIR, 'index.json');
 fs.mkdirSync(FEEDBACK_IMG_DIR, { recursive: true });
 
-// ── URL validation (SSRF guard) ────────────────────────────────────
-// v7.0.3 SECURITY (audit I5/I9): block fetches from caller-supplied URLs to
-// loopback / RFC1918 / link-local / non-http(s). Raw IP-only check —
-// hostnames are accepted (operators legitimately use example.com etc); set
-// SSRF_BLOCK_HOSTNAMES=1 to require IP literal as well.
-function _isPrivateIP(ip) {
-  if (!ip) return true;
-  ip = ip.replace(/^::ffff:/, '');
-  if (ip === '127.0.0.1' || ip === '::1' || ip === 'localhost' || ip === '0.0.0.0') return true;
-  // IPv4 private ranges
-  if (/^10\./.test(ip)) return true;
-  if (/^192\.168\./.test(ip)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
-  if (/^169\.254\./.test(ip)) return true;       // link-local (AWS IMDS, etc.)
-  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return true; // CGNAT
-  // IPv6 unique-local + link-local
-  if (/^f[cd]/i.test(ip)) return true;
-  if (/^fe80:/i.test(ip)) return true;
-  return false;
-}
-function validateExternalUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') throw new Error('URL required');
-  let u;
-  try { u = new URL(rawUrl); }
-  catch { throw new Error('invalid URL'); }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-    throw new Error('only http(s):// URLs allowed');
-  }
-  // Allow loopback ONLY when explicitly enabled (e.g. dev / docker-compose)
-  if (process.env.ALLOW_LOOPBACK_FETCH !== '1' && _isPrivateIP(u.hostname)) {
-    throw new Error('refusing to fetch from private/loopback address');
-  }
-  return u;
-}
+// ── Addresses an admin types in (another node to follow): public http(s) hosts only, see guard.js
+const validateExternalUrl = guard.checkPublicUrl;
 
 // ── Multer (file uploads) ──────────────────────────────────────────
 const upload = multer({
@@ -310,11 +291,11 @@ const upload = multer({
   limits: { fileSize: 2 * 1024 * 1024 * 1024 }, // 2 GB max
 });
 
-// v7.48 — uploader for issue-report photos: images only, 8 MB each, ≤5 files.
+// v7.48 — uploader for issue-report photos: ≤5 files, 8 MB each. What a file claims to be decides nothing: after the
+// upload its first bytes must be a PNG, JPEG, GIF or WebP picture, and files of a refused report are deleted.
 const feedbackUpload = multer({
   dest: FEEDBACK_IMG_DIR,
-  limits: { fileSize: 8 * 1024 * 1024, files: 5 },
-  fileFilter: (req, file, cb) => cb(null, /^image\//.test(file.mimetype)),
+  limits: { fileSize: 8 * 1024 * 1024, files: 5, fields: 12, fieldSize: 64 * 1024, parts: 20, headerPairs: 50 },
 });
 function loadFeedback() {
   try { return JSON.parse(fs.readFileSync(FEEDBACK_INDEX, 'utf8')); } catch { return []; }
@@ -609,12 +590,12 @@ const LOGIN_FAIL_MAX       = 5;
 const LOGIN_LOCKOUT_MS     = 15 * 60 * 1000;
 const loginFailures = new Map(); // ip -> { count, firstFailAt, lockedUntil }
 function loginRateCheck(req) {
-  const ip = (req.ip || req.connection?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+  const raw = guard.clientIp(req), ip = guard.visitorKey(raw);
   // v7.0.3 SECURITY (audit I7): only bypass for trusted_loopback when env
   // explicitly opts in. Default behaviour now rate-limits even loopback to
   // close the trust-proxy hole (Caddy fronts at 127.0.0.1, every request
   // appeared to be from there, all rate limits silently disabled).
-  if (process.env.TRUST_LOOPBACK === '1' && (ip === '127.0.0.1' || ip === '::1' || ip === 'localhost')) {
+  if (process.env.TRUST_LOOPBACK === '1' && (raw === '127.0.0.1' || raw === '::1')) {
     return { allowed: true, ip };
   }
   const now = Date.now();
@@ -704,7 +685,7 @@ const _nonceRate = new Map(); // ip -> { count, windowStart }
 const NONCE_RATE_WINDOW_MS = 60_000;
 const NONCE_RATE_MAX = 30; // 30 nonces / minute / IP
 app.post('/api/auth/wallet-nonce', (req, res) => {
-  const ip = (req.ip || req.connection?.remoteAddress || '').replace(/^::ffff:/, '');
+  const ip = guard.visitorKey(guard.clientIp(req));
   const now = Date.now();
   let r = _nonceRate.get(ip);
   if (!r || now - r.windowStart > NONCE_RATE_WINDOW_MS) r = { count: 0, windowStart: now };
@@ -717,7 +698,7 @@ app.post('/api/auth/wallet-nonce', (req, res) => {
   clearExpiredNonces();
   const { address } = req.body || {};
   if (!address) return res.status(400).json({ error: 'address required' });
-  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return res.status(400).json({ error: 'invalid address' });
+  if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) return res.status(400).json({ error: 'invalid address' });
   const nonce = require('crypto').randomBytes(16).toString('hex');
   walletNonces.set(nonce, { address: address.toLowerCase(), expires: Date.now() + NONCE_TTL_MS });
   res.json({ nonce, message: `Elyon Chain Admin Login\nAddress: ${address}\nNonce: ${nonce}` });
@@ -745,7 +726,7 @@ app.post('/api/auth/key-login', (req, res) => {
   }
   try {
     let { privateKey } = req.body || {};
-    if (!privateKey) { recordLoginFailure(rl.ip); return res.status(400).json({ error: 'privateKey required' }); }
+    if (!privateKey || typeof privateKey !== 'string') { recordLoginFailure(rl.ip); return res.status(400).json({ error: 'privateKey required' }); }
     privateKey = privateKey.trim();
     if (!privateKey.startsWith('0x')) privateKey = '0x' + privateKey;
     if (!/^0x[0-9a-fA-F]{64}$/.test(privateKey)) { recordLoginFailure(rl.ip); return res.status(400).json({ error: 'invalid private key format (need 32-byte hex)' }); }
@@ -845,7 +826,7 @@ app.post('/api/auth/wallet-verify', async (req, res) => {
   }
   try {
     const { address, nonce, signature } = req.body || {};
-    if (!address || !nonce || !signature) { recordLoginFailure(rl.ip); return res.status(400).json({ error: 'missing fields' }); }
+    if (![address, nonce, signature].every((v) => typeof v === 'string' && v && v.length < 1000)) { recordLoginFailure(rl.ip); return res.status(400).json({ error: 'missing fields' }); }
     const rec = walletNonces.get(nonce);
     if (!rec || rec.expires < Date.now()) { recordLoginFailure(rl.ip); return res.status(400).json({ error: 'nonce expired' }); }
     if (rec.address !== address.toLowerCase()) { recordLoginFailure(rl.ip); return res.status(400).json({ error: 'address mismatch' }); }
@@ -856,7 +837,8 @@ app.post('/api/auth/wallet-verify', async (req, res) => {
       return res.status(403).json({ error: 'wallet not authorized' }); // M8: no disclosure
     }
     const message = `Elyon Chain Admin Login\nAddress: ${address}\nNonce: ${nonce}`;
-    const recovered = web3.eth.accounts.recover(message, signature).toLowerCase();
+    let recovered = '';
+    try { recovered = web3.eth.accounts.recover(message, signature).toLowerCase(); } catch {}
     if (recovered !== rec.address) { recordLoginFailure(rl.ip); return res.status(401).json({ error: 'bad signature' }); }
     walletNonces.delete(nonce);
     clearLoginFailures(rl.ip);
@@ -1381,6 +1363,28 @@ function dataDiskFree() {
   catch { return null; }
 }
 
+// v10.4 (2026-11-22): a Nethermind this process no longer tracks (nodeProc lost it) still holds the
+// database. A second copy only fails on the RocksDB LOCK, and startNethermind wiped db/peers on the way,
+// every 5 minutes on the testnet from 2026-11-17. Spawning stops while any Nethermind is alive.
+function runningNethermindPid() {
+  let entries = [];
+  try { entries = fs.readdirSync('/proc'); } catch { return null; }
+  for (const d of entries) {
+    if (!/^\d+$/.test(d) || Number(d) === process.pid) continue;
+    try {
+      const argv = fs.readFileSync(`/proc/${d}/cmdline`, 'utf8').split('\0');
+      if (/(^|\/)dotnet$/.test(argv[0]) && argv.some(a => a.endsWith('nethermind.dll'))) return Number(d);
+    } catch {}
+  }
+  return null;
+}
+
+function nethermindAlreadyRunning() {
+  const pid = runningNethermindPid();
+  if (pid) console.warn(`[node] Nethermind is already running (pid ${pid}) — not starting a second copy`);
+  return !!pid;
+}
+
 function superviseNode(proc) {
   const startedAt = Date.now();
   proc.once('exit', (code, signal) => {
@@ -1495,6 +1499,7 @@ async function startNethermind(specPath, validatorKey, extraArgs = []) {
     '--JsonRpc.Host','127.0.0.1',
     '--JsonRpc.Port', String(NETHERMIND_INTERNAL_RPC_PORT),
     '--JsonRpc.EnabledModules','eth,net,web3,admin',
+    ...RPC_CEILINGS,
     '--Mining.Enabled','true',
     '--Blocks.MinGasPrice', minGasPriceWei,
     // v7.1.10: Hybrid pruning keeps state pruning aggressive (disk savings) but
@@ -1539,6 +1544,7 @@ async function startNethermind(specPath, validatorKey, extraArgs = []) {
     ...extraArgs,
   ];
 
+  if (nethermindAlreadyRunning()) return;
   // Clear cached peers DB so we don't auto-reconnect to old (foreign) peers
   // from before the chain was converted. Peers will be discovered fresh
   // via inbound dials only (operators connecting via our published enode).
@@ -1558,10 +1564,11 @@ async function startNethermind(specPath, validatorKey, extraArgs = []) {
       ? '<redacted>' : a);
   console.log('[wizard] Starting Nethermind with args:', _redacted.join(' '));
   nodeProc = spawn('dotnet', args, { stdio: 'pipe', cwd: NM_PATH, env: nodeEnv(key) });
-  nodeProc.stdout.on('data', d => process.stdout.write('[node] ' + d));
-  nodeProc.stderr.on('data', d => process.stderr.write('[node] ' + d));
-  nodeProc.on('exit', code => { console.log(`[node] exit ${code}`); nodeProc = null; });
-  superviseNode(nodeProc);
+  const proc = nodeProc;
+  proc.stdout.on('data', d => process.stdout.write('[node] ' + d));
+  proc.stderr.on('data', d => process.stderr.write('[node] ' + d));
+  proc.on('exit', code => { console.log(`[node] exit ${code}`); if (nodeProc === proc) nodeProc = null; });
+  superviseNode(proc);
 }
 
 // Start Nethermind in sync-only mode (no mining, connects to bootnode)
@@ -1607,6 +1614,7 @@ async function startNethermindSyncOnly(specPath, bootnode, clearDb = true) {
     '--JsonRpc.Host','127.0.0.1',
     '--JsonRpc.Port', String(NETHERMIND_INTERNAL_RPC_PORT),
     '--JsonRpc.EnabledModules','eth,net,web3,admin',
+    ...RPC_CEILINGS,
     '--Mining.Enabled','false',
     // v7.1.10: Hybrid pruning — see startNethermind for rationale (preserve receipts for apos-fee worker).
     '--Pruning.Mode','Hybrid',
@@ -1633,11 +1641,13 @@ async function startNethermindSyncOnly(specPath, bootnode, clearDb = true) {
     '--Sync.FastBlocks','false',
   ];
   console.log('[wizard] Starting Nethermind in SYNC mode with bootnode:', bootnode);
+  if (nethermindAlreadyRunning()) return;
   nodeProc = spawn('dotnet', args, { stdio: 'pipe', cwd: NM_PATH });
-  nodeProc.stdout.on('data', d => process.stdout.write('[node] ' + d));
-  nodeProc.stderr.on('data', d => process.stderr.write('[node] ' + d));
-  nodeProc.on('exit', code => { console.log(`[node] exit ${code}`); nodeProc = null; });
-  superviseNode(nodeProc);
+  const proc = nodeProc;
+  proc.stdout.on('data', d => process.stdout.write('[node] ' + d));
+  proc.stderr.on('data', d => process.stderr.write('[node] ' + d));
+  proc.on('exit', code => { console.log(`[node] exit ${code}`); if (nodeProc === proc) nodeProc = null; });
+  superviseNode(proc);
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1659,7 +1669,7 @@ app.get('/api/wizard/status', async (req, res) => {
     blockNumber, chainId,
     role: (config && config.role) || process.env.NODE_ROLE || 'admin',
     nodeLabel: (config && config.nodeLabel) || process.env.NODE_LABEL || 'Validator Node',
-    rpcUrl: RPC_URL,
+    rpcUrl: isPublicNode() && !isSignedIn(req) ? null : RPC_URL,
     config: config ? {
       chainName: config.chainName, chainId: config.chainId,
       blockPeriod: config.blockPeriod, transitionBlock: config.transitionBlock,
@@ -1953,6 +1963,7 @@ async function startNethermindOperator(specPath, adminEnode) {
     '--JsonRpc.Host','127.0.0.1',
     '--JsonRpc.Port', String(NETHERMIND_INTERNAL_RPC_PORT),
     '--JsonRpc.EnabledModules','eth,net,web3,admin',
+    ...RPC_CEILINGS,
     // v7.1.10: Hybrid pruning — preserve receipts for apos-fee worker (operator
     // also runs the worker; without this, operator's worker hits "Pruned history
     // unavailable" on lookback and orphans credits the same way admin would).
@@ -1995,11 +2006,13 @@ async function startNethermindOperator(specPath, adminEnode) {
     args.push('--Blocks.MinGasPrice', opMinGas);
   }
   console.log('[wizard] Starting Nethermind in OPERATOR mode, peering with admin:', adminEnode, opMinGas ? `(MinGasPrice=${opMinGas})` : '(no MinGasPrice configured)');
+  if (nethermindAlreadyRunning()) return;
   nodeProc = spawn('dotnet', args, { stdio: 'pipe', cwd: NM_PATH, env: nodeEnv(nodeKey) });
-  nodeProc.stdout.on('data', d => process.stdout.write('[node] ' + d));
-  nodeProc.stderr.on('data', d => process.stderr.write('[node] ' + d));
-  nodeProc.on('exit', code => { console.log(`[node] exit ${code}`); nodeProc = null; });
-  superviseNode(nodeProc);
+  const proc = nodeProc;
+  proc.stdout.on('data', d => process.stdout.write('[node] ' + d));
+  proc.stderr.on('data', d => process.stderr.write('[node] ' + d));
+  proc.on('exit', code => { console.log(`[node] exit ${code}`); if (nodeProc === proc) nodeProc = null; });
+  superviseNode(proc);
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -2204,9 +2217,9 @@ app.post('/api/wizard/sync-generate-wallet', requireAuth, (req, res) => {
 // on already-bootstrapped nodes.
 app.post('/api/wizard/derive-address', (req, res) => {
   try {
-    let { privateKey } = req.body;
-    if (!privateKey) return res.status(400).json({ error: 'Private key is required' });
-    let clean = privateKey.replace(/^0x/i, '').trim();
+    const { privateKey } = req.body || {};
+    if (!privateKey || typeof privateKey !== 'string') return res.status(400).json({ error: 'Private key is required' });
+    const clean = privateKey.replace(/^0x/i, '').trim();
     if (!/^[0-9a-f]{64}$/i.test(clean))
       return res.status(400).json({ error: 'Invalid private key. Must be 64 hex characters.' });
     const account = web3.eth.accounts.privateKeyToAccount('0x' + clean);
@@ -2765,9 +2778,22 @@ app.get('/api/staking/status/:address', async (req, res) => {
 
 // Read-only: the full active-validators list. Used by admin's nodes tab to
 // cross-reference which APOS-registered nodes are also block producers.
+// v10.4: from the chainspec's validatorStakeFloorBlock the node leaves out listed validators staked below
+// validatorStakeFloor (the admin always counts); the contract keeps listing them. Testnet, 2026-11-22.
+function chainspecStakeFloor() {
+  try {
+    const p = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'chainspec.json'), 'utf8')).engine?.pos?.params || {};
+    const block = Number(p.validatorStakeFloorBlock || 0);
+    const wei = p.validatorStakeFloor ? BigInt(p.validatorStakeFloor) : 0n;
+    return block > 0 && wei > 0n ? { block, wei } : null;
+  } catch { return null; }
+}
+
+let _activeValidatorsCache = { at: 0, body: null };
 app.get('/api/staking/active-validators', async (req, res) => {
   try {
     if (!config?.stakingContract) return res.json({ deployed: false, validators: [] });
+    if (_activeValidatorsCache.body && Date.now() - _activeValidatorsCache.at < 30_000) return res.json(_activeValidatorsCache.body);
     const contract = new web3.eth.Contract(STAKING_ABI, config.stakingContract);
     // Read activeValidators[] length from slot 3, then enumerate.
     const lenHex = await web3.eth.getStorageAt(config.stakingContract, 3);
@@ -2792,7 +2818,17 @@ app.get('/api/staking/active-validators', async (req, res) => {
       } catch { out.push({ address, stakeWei: '0', active: false }); }
     }
     const minStake = await contract.methods.MIN_STAKE().call();
-    res.json({ deployed: true, count: out.length, validators: out, minStake: String(minStake) });
+    // The set the node produces with: as in ValidatorManager, a floor nobody meets leaves the list as it is.
+    let inUse = out;
+    const floor = chainspecStakeFloor();
+    if (floor && Number(await web3.eth.getBlockNumber()) + 1 >= floor.block) {
+      const admin = ('0x' + String(await web3.eth.getStorageAt(config.stakingContract, 0)).slice(-40)).toLowerCase();
+      const kept = out.filter(v => v.address.toLowerCase() === admin || BigInt(v.stakeWei) >= floor.wei);
+      if (kept.length) inUse = kept;
+    }
+    const body = { deployed: true, count: inUse.length, validators: inUse, listedInContract: out.length, minStake: String(minStake) };
+    _activeValidatorsCache = { at: Date.now(), body };
+    res.json(body);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3142,9 +3178,9 @@ app.post('/api/wizard/operator/refresh-from-admin', requireAuth, async (req, res
     // v7.0.3 SECURITY (audit I5): block SSRF to internal services.
     try { validateExternalUrl(url); }
     catch (e) { return res.status(400).json({ error: 'adminBootstrapUrl rejected: ' + e.message }); }
-    const r = await fetch(url + '/api/wizard/bootstrap');
-    if (!r.ok) return res.status(502).json({ error: 'Admin bootstrap fetch failed: HTTP ' + r.status });
-    const data = await r.json();
+    let data;
+    try { data = await guard.getPublicJson(url + '/api/wizard/bootstrap'); }
+    catch (e) { return res.status(502).json({ error: 'Admin bootstrap fetch failed: ' + e.message }); }
     const updated = {
       ...config,
       stakingContract: data.stakingContract || config.stakingContract || null,
@@ -3329,7 +3365,7 @@ const _snapshotIpRate = new Map(); // ip -> lastAtMs
 //   (2) Otherwise requireAuth (admin session) is required.
 // Plus a 60s per-IP cooldown to throttle even authorized callers.
 function _snapshotAuthGate(req, res, next) {
-  const ip = (req.ip || req.connection?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+  const ip = guard.visitorKey(guard.clientIp(req));
   const now = Date.now();
   const last = _snapshotIpRate.get(ip) || 0;
   if (now - last < 60_000) {
@@ -3483,7 +3519,7 @@ app.post('/api/wizard/operator/clone-from-admin', requireAuth, async (req, res) 
 
           const reqOpts = new URL(snapshotUrl);
           const headers = snapshotToken ? { 'X-Snapshot-Token': snapshotToken } : {};
-          lib.get(snapshotUrl, { headers }, response => {
+          lib.get(snapshotUrl, { headers, lookup: guard.publicLookup }, response => {
             if (response.statusCode !== 200) {
               tar.kill('SIGTERM');
               return reject(new Error(`Admin returned HTTP ${response.statusCode}` + (response.statusCode === 401 ? ' — DB_SNAPSHOT_TOKEN missing or wrong' : '')));
@@ -3617,7 +3653,7 @@ app.get('/api/status', async (req, res) => {
 app.get('/api/blocks', async (req, res) => {
   try {
     const latest = Number(await web3.eth.getBlockNumber());
-    const count = Math.min(parseInt(req.query.count||'15'), 50);
+    const count = Math.max(1, Math.min(parseInt(req.query.count, 10) || 15, 50));
     const blocks = [];
     for (let i = latest; i >= Math.max(0, latest-count+1); i--) {
       try {
@@ -3634,9 +3670,10 @@ app.get('/api/blocks', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.get('/api/block/:id', async (req, res) => {
+const noneIfUnknown = (e) => { if (/not found/i.test(e.message)) return null; throw e; };
+app.get('/api/block/:blockId', async (req, res) => {
   try {
-    const b = await web3.eth.getBlock(req.params.id, true);
+    const b = await web3.eth.getBlock(req.params.blockId, true).catch(noneIfUnknown);
     if (!b) return res.status(404).json({ error:'Not found' });
     res.json(b);
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -3645,7 +3682,7 @@ app.get('/api/block/:id', async (req, res) => {
 app.get('/api/tx/:hash', async (req, res) => {
   try {
     const [tx, receipt] = await Promise.all([
-      web3.eth.getTransaction(req.params.hash),
+      web3.eth.getTransaction(req.params.hash).catch(noneIfUnknown),
       web3.eth.getTransactionReceipt(req.params.hash).catch(()=>null),
     ]);
     if (!tx) return res.status(404).json({ error:'Not found' });
@@ -3801,10 +3838,16 @@ _mountFaucetV2(app, {
   getAdminWallet:   _adminWalletGetter,
 });
 
+// Who counts as a validator of this chain, read from the registry and the staking contract.
+const validatorKind = guard.validatorLookup({
+  getRegistry: () => config?.aposRegistry ? new web3.eth.Contract(require('./apos-registry-build.json').abi, config.aposRegistry) : null,
+  getStaking: () => config?.stakingContract ? new web3.eth.Contract(STAKING_ABI, config.stakingContract) : null,
+});
+
 // v7.10 — APOS Leaderboard module: registers /api/lb/* routes and starts
 // the per-node uptime bot.
-const { mountLeaderboard: _mountLb } = require('./leaderboard.js');
-_mountLb(app, { web3, requireAuth, getAdminWallet: _adminWalletGetter, getConfig: () => config });
+const { mountLeaderboard: _mountLb, beatText } = require('./leaderboard.js');
+_mountLb(app, { web3, requireAuth, getAdminWallet: _adminWalletGetter, getConfig: () => config, validatorKind });
 
 // v7.39 — operator liveness heartbeat. An operator node POSTs its validator
 // address to the admin's /api/lb/heartbeat every 60 s; the admin's uptime bot
@@ -3820,9 +3863,12 @@ function startLeaderboardHeartbeat() {
       if (!addr) return;
       const base = String(cfg.adminBootstrapUrl || process.env.ADMIN_URL || '').replace(/\/+$/, '');
       if (!base) return;
+      // Signed with the validator key, so nobody else can report this node as online.
+      const at = Date.now(), w = _adminWalletGetter();
+      const sig = w && w.address.toLowerCase() === addr.toLowerCase() ? w.sign(beatText(cfg.chainId, addr, at)).signature : undefined;
       await fetch(base + '/api/lb/heartbeat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: addr }),
+        body: JSON.stringify({ address: addr, at, sig }), signal: AbortSignal.timeout(15_000),
       }).catch(() => {});
     } catch {}
   }, 60_000);
@@ -3903,7 +3949,7 @@ const FAUCET_PER_IP_DAILY_MAX   = 3;       // 3 addresses per IP per day
 const FAUCET_GLOBAL_DAILY_MAX_UNP = 5000;  // 500 addresses × 10 ELY cap chain-wide
 const faucetIpCounts = new Map();          // ip -> { count, windowStart }
 function faucetIpAllow(req) {
-  const ip = (req.ip || req.connection?.remoteAddress || '').replace(/^::ffff:/, '');
+  const ip = guard.visitorKey(guard.clientIp(req));
   if (!ip) return { allowed: true, ip: 'unknown' };
   const now = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
@@ -3995,7 +4041,7 @@ async function _faucetRequest(req, res, addr, cfg) {
     const oneUnpWei  = 1_000_000_000_000_000_000n;
     const payoutWei  = BigInt(FAUCET_AMOUNT_UNP) * oneUnpWei;
     if (balanceWei < payoutWei + oneUnpWei) {
-      return res.status(503).json({ error: 'admin wallet too low for faucet right now — try again later' });
+      return res.status(503).json({ error: 'The faucet is out of test ELN for the moment. Please try again later.', reason: 'faucet_empty' });
     }
     const nonce = await web3.eth.getTransactionCount(admin.address, 'pending');
     const gp = await web3.eth.getGasPrice();
@@ -4010,7 +4056,8 @@ async function _faucetRequest(req, res, addr, cfg) {
       body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_sendRawTransaction', params: [signed.rawTransaction], id: 1 }),
     }).then(r => r.json()).catch(() => null);
     if (!submission || submission.error) {
-      return res.status(500).json({ error: 'broadcast failed: ' + (submission?.error?.message || 'unknown') });
+      console.warn('[faucet] broadcast failed:', submission?.error?.message || 'no answer');
+      return res.status(503).json({ error: 'The faucet could not send right now. Please try again in a moment.', reason: 'send_failed' });
     }
     const txHash = submission.result;
     r.recipients = r.recipients || {};
@@ -4260,6 +4307,7 @@ try {
   apos.mount(app, {
     web3Ref:     () => web3,
     requireAuth,
+    isSignedIn,
     dataDir:     DATA_DIR,
     getConfig:   () => config,
     saveConfig,
@@ -4680,7 +4728,7 @@ rpcApp.use((err, req, res, next) => {
 async function forwardToNethermind(body) {
   const r = await fetch(RPC_URL, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify(body), signal: AbortSignal.timeout(45_000),
   });
   return r.json();
 }
@@ -4866,7 +4914,7 @@ function _computeRelayDigest(chainId, txHashHex, relayerAddrHex) {
 // the patched Nethermind's FileSystemWatcher imports them into the
 // RelayerAttestationPool. The signature is RE-VERIFIED inside Nethermind
 // before any block uses it, so we don't need to validate here.
-app.post('/api/internal/relayer-attestation', express.raw({type: '*/*', limit: '256kb'}), (req, res) => {
+app.post('/api/internal/relayer-attestation', express.raw({type: '*/*', limit: '4kb'}), async (req, res) => {
   try {
     if (!rpcRateCheck(req)) return res.status(429).json({ error: 'rate limit exceeded' });
     const buf = req.body;
@@ -4885,6 +4933,10 @@ app.post('/api/internal/relayer-attestation', express.raw({type: '*/*', limit: '
       recovered = require('ethers').recoverAddress('0x' + Buffer.from(digest).toString('hex'), '0x' + buf.subarray(52, 117).toString('hex')).toLowerCase();
     } catch {}
     if (recovered !== relayer) return res.status(403).json({ error: 'attestation rejected' });
+    // Only active validators of the registry are ever paid for relaying, so nobody else may leave files here.
+    let kind;
+    try { kind = await validatorKind(relayer); } catch { return res.status(503).json({ error: 'try again' }); }
+    if (kind !== 'relayer') return res.status(403).json({ error: 'not an active validator' });
     if (!fs.existsSync(ATTESTATION_DIR)) fs.mkdirSync(ATTESTATION_DIR, { recursive: true });
     const filePath = path.join(ATTESTATION_DIR, hashHex + '.bin');
     fs.writeFileSync(filePath, buf, { flag: 'wx' });
@@ -4994,51 +5046,52 @@ const RPC_RATE_WINDOW_MS = 60_000;
 const RPC_RATE_MAX       = parseInt(process.env.RPC_RATE_MAX || '1200', 10);
 const rpcRateMap = new Map();            // ip -> { count, windowStart }
 
-// v7.49 FIX (wallet "Error while connecting to the custom network"): derive the
-// REAL client IP for the per-IP limiter. This public RPC proxy sits behind
-// Cloudflare -> nginx-proxy-manager, so req.ip / the socket peer are the
-// *proxy's* address — IDENTICAL for every visitor. Keying the limiter on that
-// collapsed ALL public callers into ONE shared 600/min bucket, which the
-// testnet's ambient traffic (explorer, indexer, dapps, bots) kept saturated; a
-// new user's MetaMask network-add burst (eth_chainId, net_version,
-// eth_blockNumber, eth_getBlockByNumber, ...) then tripped -32005 and the
-// wallet reported "Error while connecting to the custom network." Prefer
-// Cloudflare's CF-Connecting-IP (set at the CF edge, NOT client-spoofable),
-// then X-Real-IP, then the left-most X-Forwarded-For hop, then the socket peer.
-// Internal callers (quest-indexer, explorer) reach :8545 directly with none of
-// these headers, so they keep their own per-container bucket — no regression.
-function rpcClientIp(req) {
-  const cf = req.headers['cf-connecting-ip'];
-  if (cf) return String(cf).trim().replace(/^::ffff:/, '');
-  const xr = req.headers['x-real-ip'];
-  if (xr) return String(xr).trim().replace(/^::ffff:/, '');
-  const xff = req.headers['x-forwarded-for'];
-  if (xff) {
-    const first = String(xff).split(',')[0].trim();
-    if (first) return first.replace(/^::ffff:/, '');
-  }
-  return (req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || '').replace(/^::ffff:/, '');
-}
-
+// Limits are kept per visitor (guard.clientIp): behind Cloudflare and the reverse proxy every request has the proxy's
+// address, and one shared bucket once kept new wallets from adding the network. Internal services on the Docker network
+// call the port directly and have their own bucket.
+const _rpcHits = guard.hitLimit(RPC_RATE_MAX, RPC_RATE_WINDOW_MS);
+const _rpcWork = guard.rpcBudget({ msPerMinute: parseInt(process.env.RPC_NODE_MS_PER_MIN || '30000', 10) });
+const RPC_BATCH_MAX = 100;   // what ethers.js sends at once by default
+const RPC_BATCH_PARALLEL = 8;
 function rpcRateCheck(req) {
-  const ip = rpcClientIp(req);
-  // v7.0.3 SECURITY (audit I7): rate-limit loopback unless explicitly trusted.
-  if (!ip) return true;
+  const ip = guard.clientIp(req);
   if (process.env.TRUST_LOOPBACK === '1' && (ip === '127.0.0.1' || ip === '::1')) return true;
-  const now = Date.now();
-  let r = rpcRateMap.get(ip);
-  if (!r || now - r.windowStart > RPC_RATE_WINDOW_MS) {
-    r = { count: 0, windowStart: now };
+  return _rpcHits.take(guard.visitorKey(ip));
+}
+let _head = { at: 0, n: 0 };
+async function rpcHead() {
+  if (Date.now() - _head.at > 10_000) {
+    const r = await forwardToNethermind({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] });
+    _head = { at: Date.now(), n: Number(BigInt(r.result)) };
   }
-  r.count += 1;
-  rpcRateMap.set(ip, r);
-  if (rpcRateMap.size > 50_000) {
-    // Bound memory under spam
-    for (const [k, v] of rpcRateMap) {
-      if (now - v.windowStart > RPC_RATE_WINDOW_MS) rpcRateMap.delete(k);
-    }
+  return _head.n;
+}
+// One call on the visitor's account.
+async function rpcCallFor(key, call) {
+  if (!key) return handleRpcCall(call);
+  const id = call && typeof call === 'object' ? call.id : null;
+  const r = await _rpcWork.run(key, call, call?.method === 'eth_getLogs' ? await rpcHead() : 0, () => handleRpcCall(call));
+  if (r.over) return rpcError(id, -32005, 'rate limit exceeded: this address has used its share of node time for this minute');
+  if (r.busy) return rpcError(id, -32005, 'the node is busy with other wide log searches; try again or ask for a smaller block range');
+  return r.out;
+}
+async function serveRpc(req, res) {
+  const fail = (status, e) => res.status(status).json(e);
+  if (!rpcRateCheck(req)) return fail(429, rpcError(req.body?.id, -32005, 'rate limit exceeded; reduce request frequency'));
+  const ip = guard.clientIp(req), key = guard.isPrivate(ip) ? null : guard.visitorKey(ip), body = req.body;
+  if (key && _rpcWork.left(key) <= 0) return fail(429, rpcError(body?.id, -32005, 'rate limit exceeded: this address has used its share of node time for this minute'));
+  try {
+    if (!Array.isArray(body)) return res.json(await rpcCallFor(key, body));
+    if (body.length > RPC_BATCH_MAX) return fail(413, rpcError(null, -32600, `batch too large (max ${RPC_BATCH_MAX})`));
+    if (!body.length) return res.json(rpcError(null, -32600, 'Invalid Request'));
+    const out = new Array(body.length); let next = 0;
+    await Promise.all(Array.from({ length: Math.min(RPC_BATCH_PARALLEL, body.length) }, async () => { while (next < body.length) { const i = next++; out[i] = await rpcCallFor(key, body[i]); } }));
+    res.json(out);
+  } catch (e) {
+    // The cause stays in the log; the caller gets a generic JSON-RPC error.
+    console.warn('[rpc] internal error:', e && e.message);
+    if (!res.headersSent) fail(500, rpcError(body?.id, -32603, 'Internal error'));
   }
-  return r.count <= RPC_RATE_MAX;
 }
 
 // v7.0 SECURITY: explicit allowlist of JSON-RPC methods. Anything outside the
@@ -5143,30 +5196,10 @@ async function handleRpcCall(call) {
   return out;
 }
 
-rpcApp.post('/', async (req, res) => {
-  // v7.0: per-IP rate limit
-  if (!rpcRateCheck(req)) {
-    return res.status(429).json(rpcError(req.body?.id, -32005, 'rate limit exceeded; reduce request frequency'));
-  }
-  try {
-    const body = req.body;
-    if (Array.isArray(body)) {
-      // Batch size limit prevents memory DoS via huge batches
-      if (body.length > 50) {
-        return res.status(413).json(rpcError(null, -32600, 'batch too large (max 50)'));
-      }
-      const out = await Promise.all(body.map(handleRpcCall));
-      res.json(out);
-    } else {
-      const out = await handleRpcCall(body);
-      res.json(out);
-    }
-  } catch (e) {
-    // ticket #9 (BUG-005): never echo the raw e.message to the client — log it
-    // here and return a generic JSON-RPC internal-error envelope instead.
-    console.warn('[rpc-proxy] internal error:', e && e.message);
-    res.status(500).json(rpcError(req.body?.id, -32603, 'Internal error'));
-  }
+rpcApp.post('/', serveRpc);
+rpcApp.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  res.status(err && err.status === 413 ? 413 : 400).json(rpcError(null, -32600, err && err.status === 413 ? 'request too large' : 'Invalid Request'));
 });
 
 rpcApp.listen(RPC_PROXY_PORT, '0.0.0.0', () => {
@@ -5184,74 +5217,69 @@ rpcApp.listen(RPC_PROXY_PORT, '0.0.0.0', () => {
 // HTTPS public endpoint https://<domain>/rpc (see line ~3681 / owner.html).
 // nginx-proxy forwards everything to :3000, so /rpc must exist here or
 // "Could not fetch chain ID" breaks every wallet network-add.
-app.post(['/api/rpc', '/rpc'], async (req, res) => {
-  if (!rpcRateCheck(req)) {
-    return res.status(429).json(rpcError(req.body?.id, -32005, 'rate limit exceeded; reduce request frequency'));
-  }
-  if (Array.isArray(req.body) && req.body.length > 50) {
-    return res.status(413).json(rpcError(null, -32600, 'batch too large (max 50)'));
-  }
-  try {
-    const body = req.body;
-    if (Array.isArray(body)) {
-      const out = await Promise.all(body.map(handleRpcCall));
-      res.json(out);
-    } else {
-      const out = await handleRpcCall(body);
-      res.json(out);
-    }
-  } catch (e) {
-    // ticket #9 (BUG-005): generic envelope to the client; details logged here.
-    console.warn('[rpc] internal error:', e && e.message);
-    res.status(500).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32603, message: 'Internal error' } });
-  }
-});
+app.post(['/api/rpc', '/rpc'], serveRpc);
 
 // ─── v7.48: User issue/feedback reports ──────────────────────────────
 // Anyone can submit an observed bug / UX problem / optimization idea with a
 // description + at least one screenshot. Stored on the admin node's volume.
 // Admin reads them (auth-gated) to triage and fix.
 // Public form with file uploads: per-address throttle and a total cap before anything is stored.
-const _feedbackHits = new Map();
+const _feedbackHits = guard.hitLimit(10, 3600_000);
+const FEEDBACK_MAX = 5000, FEEDBACK_MAX_BYTES = 3 * 1024 ** 3;
 function feedbackGuard(req, res, next) {
-  const ip = (req.ip || '').replace(/^::ffff:/, '');
-  const now = Date.now();
-  const hits = (_feedbackHits.get(ip) || []).filter(t => now - t < 3600_000);
-  if (hits.length >= 10) return res.status(429).json({ error: 'Too many reports from this address. Try again later.' });
-  hits.push(now); _feedbackHits.set(ip, hits);
-  if (_feedbackHits.size > 20000) _feedbackHits.clear();
-  try { if (loadFeedback().length >= 5000) return res.status(429).json({ error: 'Report inbox is full.' }); } catch {}
+  if (!_feedbackHits.take(guard.visitorKey(guard.clientIp(req)))) return res.status(429).json({ error: 'Too many reports from this address. Try again later.', code: 'limit' });
+  const list = loadFeedback();
+  const bytes = list.reduce((n, e) => n + (e.photos || []).reduce((k, p) => k + (Number(p.size) || 0), 0), 0);
+  if (list.length >= FEEDBACK_MAX || bytes >= FEEDBACK_MAX_BYTES) return res.status(429).json({ error: 'The report inbox is full. Please try again later.', code: 'full' });
   next();
 }
-
-app.post('/api/feedback', feedbackGuard, feedbackUpload.array('photos', 5), async (req, res) => {
+const dropFiles = (files) => { for (const f of files || []) fs.unlink(f.path, () => {}); };
+// Pictures no report refers to (an upload that was cut off) are removed after an hour.
+async function sweepFeedbackFiles() {
   try {
-    const b = req.body || {};
-    const message = String(b.message || '').trim();
-    const files = req.files || [];
-    if (message.length < 5) return res.status(400).json({ error: 'Please describe the problem (at least a few words).' });
-    if (!files.length)      return res.status(400).json({ error: 'Please attach at least one screenshot of the problem.' });
-    const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-    const photos = files.map(f => ({ file: path.basename(f.path), name: f.originalname || 'image', size: f.size, mime: f.mimetype }));
-    const entry = {
-      id,
-      createdAt: new Date().toISOString(),
-      category: String(b.category || 'Bug').slice(0, 40),
-      message: message.slice(0, 8000),
-      contact: String(b.contact || '').slice(0, 200),
-      page:    String(b.page || '').slice(0, 300),
-      walletAddress: String(b.walletAddress || '').slice(0, 60),
-      userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
-      ip: (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').toString().split(',')[0].trim(),
-      status: 'new',
-      photos,
-    };
+    const kept = new Set(loadFeedback().flatMap((e) => (e.photos || []).map((p) => p.file)));
+    if (!kept.size && fs.existsSync(FEEDBACK_INDEX) && fs.statSync(FEEDBACK_INDEX).size > 4) return; // index not readable: touch nothing
+    for (const f of await fs.promises.readdir(FEEDBACK_IMG_DIR)) {
+      const p = path.join(FEEDBACK_IMG_DIR, f);
+      if (!kept.has(f) && Date.now() - (await fs.promises.stat(p)).mtimeMs > 3600_000) await fs.promises.unlink(p);
+    }
+  } catch (e) { console.warn('[feedback] sweep:', e.message); }
+}
+setTimeout(sweepFeedbackFiles, 120_000).unref();
+setInterval(sweepFeedbackFiles, 6 * 3600_000).unref();
+
+app.post('/api/feedback', feedbackGuard, (req, res, next) => feedbackUpload.array('photos', 5)(req, res, (err) => {
+  if (!err) return next();
+  dropFiles(req.files);
+  const text = { LIMIT_FILE_SIZE: 'Each picture may be up to 8 MB.', LIMIT_FILE_COUNT: 'Please attach up to 5 pictures.', LIMIT_UNEXPECTED_FILE: 'Please attach up to 5 pictures.' }[err.code];
+  res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: text || 'The form could not be read. Please try again.', code: 'upload' });
+}), (req, res) => {
+  const files = req.files || [];
+  const refuse = (error) => { dropFiles(files); res.status(400).json({ error }); };
+  try {
+    const b = req.body || {}, text = (v, n) => (typeof v === 'string' ? v : '').trim().slice(0, n);
+    const message = text(b.message, 8000);
+    if (message.length < 5) return refuse('Please describe the problem (at least a few words).');
+    const photos = files.map((f) => ({ file: path.basename(f.path), name: text(f.originalname, 120) || 'image', size: f.size, mime: guard.imageFileType(f.path) }));
+    if (photos.some((p) => !p.mime)) return refuse('Please attach pictures only (PNG, JPEG, GIF or WebP).');
+    // A security report goes to the team only (the host's security-inbox service mails it); it needs a way to answer, not a picture.
+    const security = text(b.category, 40) === 'Security';
+    if (security && text(b.contact, 200).length < 3) return refuse('Please leave an e-mail address or another way to reach you.');
+    if (!security && !photos.length) return refuse('Please attach at least one screenshot of the problem.');
+    const id = Date.now().toString(36) + '-' + crypto.randomBytes(5).toString('hex');
     const list = loadFeedback();
-    list.unshift(entry);
+    list.unshift({
+      id, createdAt: new Date().toISOString(),
+      category: text(b.category, 40) || 'Bug', message,
+      contact: text(b.contact, 200), page: text(b.page, 300), walletAddress: text(b.walletAddress, 60),
+      userAgent: text(req.headers['user-agent'], 300), ip: guard.clientIp(req), status: 'new', photos,
+    });
     saveFeedback(list);
     res.json({ success: true, id });
   } catch (e) {
-    res.status(500).json({ error: 'Could not save your report: ' + e.message });
+    dropFiles(files);
+    console.warn('[feedback] failed:', e.message);
+    res.status(500).json({ error: 'Your report could not be saved. Please try again later.', code: 'failed' });
   }
 });
 
@@ -5270,7 +5298,11 @@ app.get('/api/feedback', requireAuth, (req, res) => {
 app.get('/api/feedback/img/:file', requireAuth, (req, res) => {
   const safe = path.basename(String(req.params.file || ''));
   const p = path.join(FEEDBACK_IMG_DIR, safe);
-  if (!p.startsWith(FEEDBACK_IMG_DIR) || !fs.existsSync(p)) return res.status(404).end();
+  if (!p.startsWith(FEEDBACK_IMG_DIR + path.sep) || !fs.existsSync(p)) return res.status(404).end();
+  const mime = guard.imageFileType(p);
+  res.setHeader('Content-Type', mime || 'application/octet-stream');
+  res.setHeader('Content-Disposition', mime ? 'inline' : 'attachment');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   res.sendFile(p);
 });
 
@@ -5299,7 +5331,7 @@ app.post('/api/feedback/:id/status', requireAuth, (req, res) => {
 try {
   const opPanel = require('./operator-panel');
   if (typeof opPanel.wireRoutes === 'function') {
-    opPanel.wireRoutes(app, { localApiPort: PORT });
+    opPanel.wireRoutes(app, { localApiPort: PORT, getConfig: () => config });
     console.log('[operator-panel] routes mounted on :' + PORT + ' (/node served from /node; standalone :4000 listener DISABLED in v7.11.17)');
   }
 } catch (e) {
@@ -5319,6 +5351,7 @@ try {
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   if (err && err.status === 413) return res.status(413).json({ error: 'request too large' });
+  if (err && err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: 'invalid request' });
   console.warn('[http] unhandled route error:', err && err.message);
   res.status(500).json({ error: 'server error' });
 });

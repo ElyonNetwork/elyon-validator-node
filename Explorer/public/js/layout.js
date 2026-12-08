@@ -13,7 +13,7 @@ export async function renderLayout(activePage, opts = {}) {
   strip.className = 'top-strip';
   strip.innerHTML = `
     <div class="container">
-      <span class="ticker" id="ts-native"><span>ELN Price:</span> <strong>—</strong></span>
+      <span class="ticker" id="ts-native" hidden></span>
       <span class="ticker" id="ts-gas">⛽ <span>Gas:</span> <strong>—</strong></span>
       <span class="ticker"><span>Head:</span> <strong id="ts-block">—</strong></span>
 
@@ -97,6 +97,8 @@ export async function renderLayout(activePage, opts = {}) {
         { label: 'Transactions',    href: '/txs',           desc: 'Every transaction the indexer has seen.' },
         { label: 'Blocks',          href: '/blocks',        desc: 'Latest blocks and their producers.' },
         { label: 'Top Accounts',    href: '/top-accounts',  desc: 'Addresses ranked by tx involvement.' },
+        { label: 'ELN Rich List',   href: '/richlist',      desc: 'ELN holders ranked by balance, with supply.' },
+        { label: 'Vesting Contracts', href: '/vesting',     desc: 'Whitepaper allocations locked on-chain.' },
       ]},
       { items: [
         { label: 'Verified Contracts', href: '/verified-contracts', desc: 'Contracts with published source code.' },
@@ -127,8 +129,8 @@ export async function renderLayout(activePage, opts = {}) {
     ]},
     { id: 'more', label: 'More', groups: [
       { items: [
-        { label: 'elyonchain.com',  href: 'https://elyonchain.com', desc: 'Main Elyon Chain website.', external: true },
-        { label: 'Explorer Admin',  href: '/admin',                desc: 'Domain + SSL + indexer state.' },
+        { label: 'elyon.network',   href: 'https://elyon.network', desc: 'Main Elyon Chain website.', external: true },
+        { label: 'Whitepaper v2.0', href: 'https://elyon.network/elyonchain-whitepaper.pdf?v=3', desc: 'Elyon Chain whitepaper (December 2026).', external: true },
         { label: 'Contact',         href: 'mailto:info@botify.trade', desc: 'Reach the team.' },
       ]},
     ]},
@@ -307,13 +309,15 @@ export async function renderLayout(activePage, opts = {}) {
           <ul>
             <li><a href="#" id="ft-add-network">Add Elyon to wallet</a></li>
             <li><a href="https://mainnet.elyon.network" target="_blank" rel="noopener">Admin node</a></li>
-            <li><a href="/admin">Explorer admin</a></li>
           </ul>
         </div>
         <div>
           <h4>Resources</h4>
           <ul>
-            <li><a href="https://elyonchain.com" target="_blank" rel="noopener">elyonchain.com</a></li>
+            <li><a href="https://elyon.network" target="_blank" rel="noopener">elyon.network</a></li>
+            <li><a href="https://elyon.network/elyonchain-whitepaper.pdf?v=3" target="_blank" rel="noopener">Whitepaper v2.0</a></li>
+            <li><a href="/richlist">ELN rich list &amp; supply</a></li>
+            <li><a href="/vesting">Vesting contracts</a></li>
             <li><a href="mailto:info@botify.trade">Contact</a></li>
           </ul>
         </div>
@@ -353,11 +357,12 @@ async function refreshStrip(strip) {
     try {
       const p = await api('/api/eln-price');
       const px = (p && typeof p.priceUsdt === 'number') ? p.priceUsdt : null;
+      strip.querySelector('#ts-native').hidden = px == null;
       strip.querySelector('#ts-native').innerHTML = px != null
         ? `<span>ELN Price:</span> <strong>$${px.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}</strong> <span class="muted small">ELN/USDT</span>`
         : `<span>ELN Price:</span> <strong>—</strong>`;
     } catch {
-      strip.querySelector('#ts-native').innerHTML = `<span>ELN Price:</span> <strong>—</strong>`;
+      strip.querySelector('#ts-native').hidden = true;
     }
   } catch {}
 }

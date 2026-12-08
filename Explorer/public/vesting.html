@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ELN Vesting Contracts · Elyon Explorer</title>
+<meta name="description" content="The Elyon Chain whitepaper v2.0 allocations locked on-chain in immutable vesting contracts, with every unlock date.">
+<link rel="icon" type="image/png" href="/img/favicon.png">
+<link rel="apple-touch-icon" href="/img/favicon.png">
+<link rel="stylesheet" href="/css/styles.css">
+<style>
+  .vest-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:18px }
+  .vest-grid .card { padding:16px 18px }
+  .vest-grid .k { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted, #8a8fa3) }
+  .vest-grid .v { font-size:20px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums }
+  .facts { margin:0 0 18px; padding:14px 18px }
+  .facts li { margin:4px 0 }
+  details summary { cursor:pointer; color:var(--accent, #2b6cb0); font-size:13px }
+  .sched { font-size:12px; columns:3 220px; margin:8px 0 0; padding:0; list-style:none }
+  .sched li { padding:1px 0; break-inside:avoid }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="container">
+    <div class="page-title">
+      <h1>ELN Vesting Contracts</h1>
+      <div class="meta">Allocations of the Elyon Chain Whitepaper v2.0 (section 16), locked on-chain until each unlock date.</div>
+    </div>
+    <div class="vest-grid">
+      <div class="card"><div class="k">Scheduled in vesting</div><div class="v" id="t-sched">—</div></div>
+      <div class="card"><div class="k">Received by the contracts</div><div class="v" id="t-recv">—</div></div>
+      <div class="card"><div class="k">Released so far</div><div class="v" id="t-rel">—</div></div>
+      <div class="card"><div class="k">First unlock</div><div class="v" id="t-first">—</div></div>
+    </div>
+    <div class="card facts">
+      <ul class="small">
+        <li>Each contract holds one whitepaper allocation and releases it on fixed dates (the 17th of the month, 00:00 UTC; TGE = 17 Dec 2026, the first centralized exchange listing).</li>
+        <li>Every release is paid to one fixed address, set when the contract was created: <span id="ben" class="mono">—</span>. Nothing can change it.</li>
+        <li>The contracts have no owner, no admin and no withdrawal or upgrade function. Anyone may trigger a release after an unlock date; the ELN can only go to the address above.</li>
+        <li id="funder-li" hidden>Funding goes through <span id="funder" class="mono">—</span> (ElyonVestingFunder): one transfer tops every contract up to exactly its whitepaper amount and returns any excess in the same transaction; short or repeated transfers are refused and it never keeps ELN.</li>
+        <li>The TGE unlocks (Liquidity 72,000,000 ELN, Airdrop 9,600,000 ELN) and the Public Sale (IDO) allocation are not vested here: the TGE unlocks are released at TGE, and IDO tokens are delivered under the IDO terms.</li>
+        <li>Source code: <a href="/address/0xd3e662c2F844BB1bbFab1f4F0D7FEd6322D0DB08">verified on this explorer</a> (ElyonVesting, solc 0.8.24). Machine-readable: <a href="/api/vesting">/api/vesting</a>.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div style="overflow-x:auto">
+        <table class="t">
+          <thead><tr>
+            <th>Allocation</th><th>Contract</th><th class="right">Vested here (ELN)</th><th class="right">Received</th>
+            <th>Status</th><th>Unlocks</th><th>Next unlock</th><th class="right">Released</th>
+          </tr></thead>
+          <tbody id="rows"><tr><td colspan="8" class="center muted" style="padding:18px"><span class="spin"></span> Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <p class="muted small" style="margin-top:14px">Tokenomics: <a href="https://elyon.network/elyonchain-whitepaper.pdf?v=3" target="_blank" rel="noopener">Elyon Chain Whitepaper v2.0</a> · Allocation wallets &amp; custody: <a href="https://elyon.network/allocations.html" target="_blank" rel="noopener">elyon.network/allocations.html</a> · Supply: <a href="/richlist">rich list &amp; supply</a>. <span id="upd"></span></p>
+  </div>
+</main>
+
+<script type="module">
+import { renderLayout } from '/js/layout.js?v=3';
+import { api, esc, addrLink } from '/js/common.js';
+
+await renderLayout('blockchain');
+
+const num = s => {
+  const [i, f = ''] = String(s).split('.');
+  const int = BigInt(i).toLocaleString('en-US');
+  const frac = f.slice(0, 2).replace(/0+$/, '');
+  return frac ? `${int}.${frac}` : int;
+};
+const day = t => new Date(t * 1000).toISOString().slice(0, 10);
+const badge = c => c.funding === 'funded' ? '<span class="badge ok">Funded · locked</span>'
+  : c.funding === 'partially funded' ? `<span class="badge warn">Partly funded · ${esc(num(c.stillToSend))} ELN to go</span>`
+  : `<span class="badge warn">Awaiting ${esc(num(c.stillToSend))} ELN</span>`;
+
+try {
+  const d = await api('/api/vesting');
+  document.getElementById('t-sched').textContent = num(d.totals.scheduled) + ' ELN';
+  document.getElementById('t-recv').textContent = num(d.totals.received) + ' ELN';
+  document.getElementById('t-rel').textContent = num(d.totals.released) + ' ELN';
+  document.getElementById('t-first').textContent = d.contracts.length ? day(Math.min(...d.contracts.map(c => c.firstUnlock))) : '—';
+  if (d.contracts[0]) document.getElementById('ben').innerHTML = addrLink(d.contracts[0].beneficiary, { trunc: false });
+  if (d.funder) { document.getElementById('funder').innerHTML = addrLink(d.funder.address, { trunc: false }); document.getElementById('funder-li').hidden = false; }
+  document.getElementById('upd').textContent = `Read from the chain at ${d.updatedAt.replace('T', ' ').slice(0, 19)} UTC.`;
+  document.getElementById('rows').innerHTML = d.contracts.map(c => `<tr>
+    <td><b>${esc(c.allocation)}</b>
+      <details><summary>${c.tranches} unlocks</summary><ul class="sched">${c.schedule.map(s => `<li>${day(s.time)} · ${num(s.unlockedTotal)}</li>`).join('')}</ul></details></td>
+    <td>${addrLink(c.address)}</td>
+    <td class="right mono">${num(c.scheduledTotal)}</td>
+    <td class="right mono">${num(c.received)}</td>
+    <td>${badge(c)}</td>
+    <td class="small">${day(c.firstUnlock)} → ${day(c.lastUnlock)}</td>
+    <td class="small">${c.nextUnlock ? `${day(c.nextUnlock.time)}` : 'complete'}</td>
+    <td class="right mono">${num(c.released)}</td>
+  </tr>`).join('');
+} catch (e) {
+  document.getElementById('rows').innerHTML = `<tr><td colspan="8" class="center" style="padding:18px;color:var(--error)">${esc(e.message)}</td></tr>`;
+}
+</script>
+</body>
+</html>

@@ -14,7 +14,7 @@
 </main>
 
 <script type="module">
-import { renderLayout } from '/js/layout.js?v=2';
+import { renderLayout } from '/js/layout.js?v=3';
 import { api, esc, fmtNative, fmtGwei, addrLink, txLink, blockLink, timeAgo, timeFull, statusBadge, methodLabel } from '/js/common.js';
 
 await renderLayout('blocks');
@@ -23,7 +23,7 @@ const num = decodeURIComponent(location.pathname.split('/')[2] || '');
 const content = document.getElementById('content');
 
 try {
-  const { block: b, txs } = await api('/api/blocks/' + num);
+  const { block: b, txs, archivedTxs = 0 } = await api('/api/blocks/' + num);
   const used = Number(b.gasUsed); const limit = Number(b.gasLimit);
   content.innerHTML = `
     <div class="page-title">
@@ -50,13 +50,14 @@ try {
 
     <div class="card">
       <div class="card-header"><h3>Transactions in this block (${txs.length})</h3></div>
+      ${archivedTxs > 0 ? `<div class="muted small" style="padding:10px 16px 0">${archivedTxs.toLocaleString()} more transaction${archivedTxs === 1 ? ' in this block is' : 's in this block are'} kept in the long-term archive. ${archivedTxs === 1 ? 'It is' : 'They are'} included in all totals but not listed here.</div>` : ''}
       <div style="overflow-x:auto">
         <table class="t">
           <thead><tr>
             <th>Hash</th><th>Method</th><th>From</th><th></th><th>To</th><th class="right">Value</th><th class="right">Fee</th>
           </tr></thead>
           <tbody>
-            ${txs.length === 0 ? `<tr><td colspan="7" class="center muted" style="padding:18px">No transactions</td></tr>` : txs.map(t => `
+            ${txs.length === 0 ? `<tr><td colspan="7" class="center muted" style="padding:18px">${archivedTxs > 0 ? 'All transactions of this block are in the long-term archive' : 'No transactions'}</td></tr>` : txs.map(t => `
               <tr>
                 <td>${txLink(t.hash)} ${statusBadge(t.status)}</td>
                 <td>${methodLabel(t.methodId)}</td>

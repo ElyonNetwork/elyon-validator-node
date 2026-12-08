@@ -270,7 +270,7 @@
 <script>/* ticket #5 fix: define trackBtn inline so the Stake & become producer button always has it, independent of any external/CDN-cached script */
 window.trackBtn = window.trackBtn || async function(b, f, t){ if (typeof f !== 'function') return; if (!b || b.dataset.loading === '1'){ return f(); } var o = b.innerHTML; b.dataset.loading = '1'; b.disabled = true; b.innerHTML = (t || 'Working…'); try { return await f(); } finally { delete b.dataset.loading; b.disabled = false; b.innerHTML = o; } };</script>
 
-<link rel="stylesheet" href="/elyon-app.css">
+<link rel="stylesheet" href="/elyon-app.css?v=106">
 </head>
 <body class="elx-shelled" data-no-fx>
 <aside class="elx-sidebar" id="elx-sidebar">
@@ -1794,7 +1794,8 @@ async function loadDesk() {
     }
   } catch {}
   try {
-    const r = await fetch('/api/proxy/api/desk/for-validator/' + S.address).then(r => r.json());
+    const r = await fetch('/api/proxy/api/desk/for-validator/' + S.address, { headers: authedHeaders() }).then(r => r.json());
+    if (r.error) throw new Error(r.error);
     _deskThreads = (r && r.threads) || [];
     renderDeskThreads();
   } catch (e) {
@@ -1874,7 +1875,7 @@ async function deskReply(id) {
   if (!body) return;
   try {
     const r = await fetch('/api/proxy/api/desk/' + id + '/reply', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: authedHeaders(),
       body: JSON.stringify({ from: 'validator', address: S.address, body }),
     }).then(r => r.json());
     if (r.error) throw new Error(r.error);
@@ -1890,7 +1891,7 @@ async function deskStatus(id, status) {
   if (status === 'declined' && !confirm('Decline this delegation request?')) return;
   try {
     const r = await fetch('/api/proxy/api/desk/' + id + '/status', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: authedHeaders(),
       body: JSON.stringify({ address: S.address, status }),
     }).then(r => r.json());
     if (r.error) throw new Error(r.error);

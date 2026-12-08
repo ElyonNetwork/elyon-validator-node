@@ -64,8 +64,21 @@ public class ValidatorManager
     // Pre-v1.5 layout had MIN_STAKE/UNSTAKE_DELAY as constants and the array
     // at slot 1. Newer deployments must use slot 3.
     private static readonly UInt256 ValidatorsArraySlot = 3;
+    private static readonly UInt256 AdminSlot = 0;
+    private static readonly UInt256 ValidatorsMappingSlot = 2; // Validator.stake is the struct's first word
 
     public const int MaxValidators = 256;
+
+    // v10.4: from this block a listed validator counts only while its stake is at least
+    // _stakeFloor; the contract's admin always counts. Off unless the chainspec sets it.
+    private long _stakeFloorBlock = long.MaxValue;
+    private UInt256 _stakeFloor;
+
+    public void SetStakeFloor(long fromBlock, in UInt256 minStake)
+    {
+        _stakeFloorBlock = fromBlock > 0 && !minStake.IsZero ? fromBlock : long.MaxValue;
+        _stakeFloor = minStake;
+    }
 
     public ValidatorManager(ILogManager logManager)
     {
@@ -108,10 +121,11 @@ public class ValidatorManager
     /// </summary>
     /// <param name="stateReader">State reader to access contract storage</param>
     /// <param name="stateRoot">The state root at which to read (typically parent block's state root)</param>
+    /// <param name="forBlock">The block the set is for (the child of the block that owns <paramref name="stateRoot"/>)</param>
     /// <returns>True if validators were successfully synced from the contract</returns>
-    public bool SyncValidatorsFromContract(IStateReader stateReader, Hash256 stateRoot)
+    public bool SyncValidatorsFromContract(IStateReader stateReader, Hash256 stateRoot, long forBlock)
     {
-        List<Address>? contractValidators = ReadValidatorsFromContract(stateReader, stateRoot);
+        List<Address>? contractValidators = ReadValidatorsFromContract(stateReader, stateRoot, forBlock);
         if (contractValidators is null)
         {
             return false;
@@ -135,8 +149,9 @@ public class ValidatorManager
     /// cached set. Returns null when the contract or its storage can't be read.
     /// At most <see cref="MaxValidators"/> entries are used: an oversized array must
     /// not make the set unreadable, because an unreadable set defers authorization.
+    /// From the stake-floor block, under-staked entries are dropped (<see cref="SetStakeFloor"/>).
     /// </summary>
-    public List<Address>? ReadValidatorsFromContract(IStateReader stateReader, Hash256 stateRoot)
+    public List<Address>? ReadValidatorsFromContract(IStateReader stateReader, Hash256 stateRoot, long forBlock)
     {
         if (StakingContractAddress is null)
         {
@@ -196,6 +211,11 @@ public class ValidatorManager
                 }
             }
 
+            if (contractValidators.Count > 0 && forBlock >= _stakeFloorBlock)
+            {
+                contractValidators = ApplyStakeFloor(stateReader, stateRoot, contractValidators, forBlock);
+            }
+
             return contractValidators.Count > 0 ? contractValidators : null;
         }
         catch (Exception ex)
@@ -204,6 +224,40 @@ public class ValidatorManager
         }
 
         return null;
+    }
+
+    // The listed validators whose stake meets the floor, plus the admin, in contract order.
+    // If none would be left the list stays as it is: an empty set would halt the chain.
+    private List<Address> ApplyStakeFloor(IStateReader stateReader, Hash256 stateRoot, List<Address> listed, long forBlock)
+    {
+        Address admin = ToAddress(stateReader.GetStorage(stateRoot, StakingContractAddress!, in AdminSlot));
+        List<Address> kept = listed.Where(v => v == admin || ReadStake(stateReader, stateRoot, v) >= _stakeFloor).ToList();
+        if (kept.Count == 0)
+        {
+            if (_logger.IsWarn) _logger.Warn($"PoS: no listed validator meets the stake floor at block {forBlock}; using all {listed.Count}");
+            return listed;
+        }
+
+        if (kept.Count != listed.Count && _logger.IsTrace) _logger.Trace($"PoS: {listed.Count - kept.Count} of {listed.Count} listed validators are below the stake floor at block {forBlock}");
+        return kept;
+    }
+
+    // validators[addr].stake lives at keccak256(pad32(addr) ++ pad32(slot 2)).
+    private UInt256 ReadStake(IStateReader stateReader, Hash256 stateRoot, Address validator)
+    {
+        byte[] key = new byte[64];
+        validator.Bytes.CopyTo(key, 12);
+        ValidatorsMappingSlot.ToBigEndian(key.AsSpan(32, 32));
+        UInt256 slot = new(Keccak.Compute(key).Bytes, isBigEndian: true);
+        return new UInt256(stateReader.GetStorage(stateRoot, StakingContractAddress!, in slot), isBigEndian: true);
+    }
+
+    // Storage words come back without leading zero bytes; an address is the low 20 bytes.
+    private static Address ToAddress(ReadOnlySpan<byte> word)
+    {
+        byte[] padded = new byte[32];
+        word.Slice(Math.Max(0, word.Length - 32)).CopyTo(padded.AsSpan(32 - Math.Min(word.Length, 32)));
+        return new Address(padded.AsSpan(12, 20).ToArray());
     }
 
     public IReadOnlyList<Address> GetValidators(long blockNumber, long transitionBlock)

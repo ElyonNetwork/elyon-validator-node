@@ -9,7 +9,9 @@
         "reward": "0x0",
         "relayerAttributionBlock": 1,
         "aposPointer": "0xaac39663a4aff8f6e20f1bd2c186a941ac9effb1",
-        "hardeningBlock": 5730400
+        "hardeningBlock": 5730400,
+        "contractShareBlock": 6623000,
+        "contractRegistry": "0xf098ddd92bc4b6aa994d362378f53ad8158006fd"
       }
     }
   },

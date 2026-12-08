@@ -20,7 +20,7 @@
 </main>
 
 <script type="module">
-import { renderLayout } from '/js/layout.js?v=2';
+import { renderLayout } from '/js/layout.js?v=3';
 import { esc, addrLink, timeAgo } from '/js/common.js';
 import { mountPager } from '/js/pager.js';
 
@@ -31,7 +31,7 @@ mountPager({
   fetchUrl: (page) => `/api/verified-contracts?page=${page}&limit=25`,
   columns: `
     <th>Address</th><th>Contract name</th><th>Compiler</th>
-    <th>Optimization</th><th>License</th><th>Verified</th>
+    <th>Optimization</th><th>License</th><th>Match</th><th>Verified</th>
   `,
   rowsHtml: items => items.map(c => `
     <tr>
@@ -40,6 +40,7 @@ mountPager({
       <td class="mono small">${esc(c.compilerVersion)}</td>
       <td>${c.optimization ? `<span class="badge ok">on${c.optimizationRuns ? ' · ' + c.optimizationRuns + ' runs' : ''}</span>` : '<span class="badge gray">off</span>'}</td>
       <td>${c.license ? esc(c.license) : '<span class="muted">—</span>'}</td>
+      <td>${c.match === 'full' ? '<span class="badge ok" title="Exactly the source the contract was deployed from">exact source</span>' : c.match === 'partial' ? '<span class="badge ok" title="The source produces the code on the chain">same code</span>' : '<span class="badge warn" title="Submitted before the explorer compiled submissions itself">not checked</span>'}</td>
       <td class="muted small">${c.verifiedAt ? timeAgo(Math.floor(new Date(c.verifiedAt).getTime() / 1000)) : ''}</td>
     </tr>`).join(''),
   emptyHtml: 'No contracts verified yet. Be the first — submit source on the Verify Contract page.',

@@ -116,7 +116,7 @@ public class PoSSealValidator : ISealValidator
             {
                 try
                 {
-                    validatorsReady = _validatorManager.SyncValidatorsFromContract(_stateReader, parent.StateRoot);
+                    validatorsReady = _validatorManager.SyncValidatorsFromContract(_stateReader, parent.StateRoot, header.Number);
                 }
                 catch { validatorsReady = false; }
             }
@@ -156,7 +156,7 @@ public class PoSSealValidator : ISealValidator
         {
             // The set at this header's own parent state, read locally. The shared cached
             // set can belong to another height while headers are validated in parallel.
-            List<Address>? validatorsAtParent = ReadValidators(parent.StateRoot!);
+            List<Address>? validatorsAtParent = ReadValidators(parent.StateRoot!, header.Number);
             if (validatorsAtParent is not null)
             {
                 string? error = CheckAuthority(parent, header, signer, validatorsAtParent);
@@ -278,7 +278,7 @@ public class PoSSealValidator : ISealValidator
             return null;
         }
 
-        List<Address>? validators = _stateReader.HasStateForRoot(parent.StateRoot) ? ReadValidators(parent.StateRoot) : null;
+        List<Address>? validators = _stateReader.HasStateForRoot(parent.StateRoot) ? ReadValidators(parent.StateRoot, header.Number) : null;
         if (validators is null)
         {
             return null;
@@ -288,11 +288,11 @@ public class PoSSealValidator : ISealValidator
         return signer is null ? $"PoS: no signer recovered for block {header.Number}" : CheckAuthority(parent, header, signer, validators);
     }
 
-    private List<Address>? ReadValidators(Hash256 stateRoot)
+    private List<Address>? ReadValidators(Hash256 stateRoot, long forBlock)
     {
         try
         {
-            return _stateReader is not null ? _validatorManager.ReadValidatorsFromContract(_stateReader, stateRoot) : null;
+            return _stateReader is not null ? _validatorManager.ReadValidatorsFromContract(_stateReader, stateRoot, forBlock) : null;
         }
         catch (Exception ex)
         {

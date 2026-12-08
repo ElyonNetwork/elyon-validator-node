@@ -13,6 +13,7 @@ gasUsed × effectiveGasPrice
 ├── base fee × gasUsed      → burned
 └── priority fee × gasUsed  → moved from the block producer to the UNPRegistry contract
      ├── relaying validator  → tier share (gasShareBps / 10000), if the tx carries a valid attestation
+     ├── contract owner      → 5 % (token: 3 %), if the called contract is registered and approved
      └── network treasury    → the rest
 ```
 
@@ -21,6 +22,7 @@ gasUsed × effectiveGasPrice
 | Fee captured | After the block's transactions run, the priority fee of each one moves to the registry | `APOSFeeDistributor.Apply` |
 | Attribution | The block's `extraData` can carry `URELAY1` records. Each names the node that received a transaction, signed by that node's key | `RelayerAttestation.cs` |
 | Credit | If that node is `ACTIVE` in the registry, its `accumulatedFees` grows by its tier share in the same block | `APOSFeeDistributor.Apply` |
+| Contract share | If the transaction's `to` address is an approved entry of `ElyonContractRegistry`, its owner is credited and the matching ELN moves to that contract. The share comes out of the treasury's part, never out of the relaying node's | `APOSFeeDistributor.Apply`, from block 6,623,000 |
 | Rest | Any remainder, and transactions without a valid attestation, go to `adminAccumulatedFees` | `APOSFeeDistributor.Apply` |
 
 Because this happens during block processing and is included in the state root, every node computes it
@@ -47,6 +49,20 @@ package, and be approved by the network admin. Status values are `NONE`, `PENDIN
 
 No staking packages are published on mainnet yet, so the APR and delegation parts above are not yet in
 use there.
+
+## How a contract owner earns
+
+From block 6,623,000 on mainnet, the owner of a contract or of a token can earn a share of the priority fee of every
+transaction sent to it. The registry is `ElyonContractRegistry`, `0xf098ddd92bc4b6aa994d362378f53ad8158006fd`.
+
+| Item | Value |
+|---|---|
+| Share | 5 % for a contract, 3 % for a token. The admin can lower the rate of one entry, never raise it above the default; the client also caps it at 20 % |
+| Who can register | The address the contract returns from `owner()`. A contract without an owner cannot be registered |
+| Stake | 5 ELN today, returned 7 days after leaving |
+| Approval | The network admin approves each entry. Until then nothing is paid |
+| What counts | Transactions whose `to` address is the registered contract itself, not calls from other contracts |
+| Payout | `withdrawFees()`, at any time |
 
 ## Validators (block producers)
 

@@ -12,11 +12,13 @@
 #   --data-dir DIR          Where the chain data lives (default /opt/elyon/data)
 #   --name NAME             Container name (default elyon-node)
 #   --p2p-port PORT         Published devp2p port (default 30303)
+#   --rpc-port PORT         Local port of the JSON-RPC endpoint (default 8545)
+#   --panel-port PORT       Local port of the dashboard (default 3000)
 #   --validator-key-file F  File holding the validator's private key (hex). Without it the
 #                           node runs as a full node and never signs blocks.
 #   --node-key-file F       File holding a 32-byte hex P2P key, to keep a fixed enode
 #   --static-peers LIST     Comma-separated enode URLs of other nodes to stay connected to
-#   --expose-rpc            Publish JSON-RPC on 8545 to the network. By default the RPC port and
+#   --expose-rpc            Publish the JSON-RPC port to the network. By default the RPC port and
 #                           the dashboard are bound to 127.0.0.1 only
 set -euo pipefail
 
@@ -26,6 +28,8 @@ PUBLIC_IP=""
 DATA_DIR=/opt/elyon/data
 NAME=elyon-node
 P2P_PORT=30303
+RPC_PORT=8545
+PANEL_PORT=3000
 KEY_FILE=""
 NODE_KEY_FILE=""
 STATIC_PEERS=""
@@ -39,6 +43,8 @@ while [ $# -gt 0 ]; do
     --data-dir) DATA_DIR=$2; shift 2 ;;
     --name) NAME=$2; shift 2 ;;
     --p2p-port) P2P_PORT=$2; shift 2 ;;
+    --rpc-port) RPC_PORT=$2; shift 2 ;;
+    --panel-port) PANEL_PORT=$2; shift 2 ;;
     --validator-key-file) KEY_FILE=$2; shift 2 ;;
     --node-key-file) NODE_KEY_FILE=$2; shift 2 ;;
     --static-peers) STATIC_PEERS=$2; shift 2 ;;
@@ -85,7 +91,7 @@ cfg = {
     "chainName": spec.get("name", "Elyon Chain"),
     "chainId": boot["chainId"],
     "blockPeriod": boot.get("blockPeriod", 2),
-    "networkType": "mainnet",
+    "networkType": "mainnet" if boot["chainId"] == 55452773 else "testnet",
     "adminEnode": boot["adminEnode"],
     "adminBootstrapUrl": os.environ["ADMIN_URL"],
     "stakingContract": boot.get("stakingContract"),
@@ -124,7 +130,7 @@ docker run -d --name "$NAME" --restart unless-stopped \
   --log-opt max-size=50m --log-opt max-file=3 \
   -v "$DATA_DIR":/data \
   -p "$P2P_PORT":"$P2P_PORT"/tcp -p "$P2P_PORT":"$P2P_PORT"/udp \
-  -p "$RPC_BIND":8545:8545 -p 127.0.0.1:3000:3000 \
+  -p "$RPC_BIND":"$RPC_PORT":8545 -p 127.0.0.1:"$PANEL_PORT":3000 \
   -e NODE_ROLE=operator \
   -e P2P_PORT="$P2P_PORT" \
   -e PUBLIC_HOST="$PUBLIC_IP" \
@@ -136,4 +142,4 @@ echo
 echo "Node started. Follow it with:"
 echo "  docker logs -f $NAME"
 echo "Current block (full sync from genesis takes several hours):"
-echo "  curl -s -X POST -H 'content-type: application/json' --data '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_blockNumber\",\"params\":[]}' http://127.0.0.1:8545"
+echo "  curl -s -X POST -H 'content-type: application/json' --data '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_blockNumber\",\"params\":[]}' http://127.0.0.1:$RPC_PORT"

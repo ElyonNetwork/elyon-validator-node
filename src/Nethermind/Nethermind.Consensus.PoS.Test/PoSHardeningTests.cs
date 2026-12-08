@@ -41,7 +41,10 @@ public class PoSHardeningTests
         public DateTime UtcNow { get; } = DateTimeOffset.FromUnixTimeSeconds((long)seconds).UtcDateTime;
     }
 
-    private sealed class FakeState(IReadOnlyList<Address> validators, bool available = true) : IStateReader
+    // Staking contract storage: admin (slot 0), validators[addr].stake (mapping at slot 2) and
+    // activeValidators (slot 3). Admin and stake words come back without leading zeros, as from the node.
+    private sealed class FakeState(IReadOnlyList<Address> validators, bool available = true,
+        Address? admin = null, IReadOnlyDictionary<Address, UInt256>? stakes = null) : IStateReader
     {
         private static readonly UInt256 Base = new(Keccak.Compute(new UInt256(3).ToBigEndian()).Bytes, isBigEndian: true);
         public bool TryGetAccount(Hash256 stateRoot, Address address, out AccountStruct account) { account = default; return true; }
@@ -52,11 +55,32 @@ public class PoSHardeningTests
             {
                 new UInt256((ulong)validators.Count).ToBigEndian(value);
             }
+            else if (index == 0)
+            {
+                admin?.Bytes.CopyTo(value, 12);
+                return Trimmed(value);
+            }
             else if (index >= Base && (index - Base) < (ulong)validators.Count)
             {
                 validators[(int)(index - Base)].Bytes.CopyTo(value, 12);
             }
+            else if (stakes is not null)
+            {
+                foreach ((Address who, UInt256 stake) in stakes)
+                {
+                    if (StakeSlot(who) == index) stake.ToBigEndian(value);
+                }
+                return Trimmed(value);
+            }
             return value;
+        }
+        private static byte[] Trimmed(byte[] word) => word.SkipWhile(b => b == 0).ToArray();
+        private static UInt256 StakeSlot(Address who)
+        {
+            byte[] key = new byte[64];
+            who.Bytes.CopyTo(key, 12);
+            key[63] = 2;
+            return new UInt256(Keccak.Compute(key).Bytes, isBigEndian: true);
         }
         public byte[]? GetCode(Hash256 codeHash) => null;
         public byte[]? GetCode(in ValueHash256 codeHash) => null;
@@ -207,7 +231,7 @@ public class PoSHardeningTests
     {
         List<Address> many = Enumerable.Range(1, 300).Select(i => new Address(Keccak.Compute(i.ToString()))).ToList();
         ValidatorManager manager = new(LimboLogs.Instance) { StakingContractAddress = Staking };
-        List<Address>? read = manager.ReadValidatorsFromContract(new FakeState(many), Root);
+        List<Address>? read = manager.ReadValidatorsFromContract(new FakeState(many), Root, Hardening + 2);
         read.Should().HaveCount(ValidatorManager.MaxValidators);
         read!.Should().Equal(many.Take(ValidatorManager.MaxValidators));
     }
@@ -216,7 +240,89 @@ public class PoSHardeningTests
     public void An_empty_validator_array_reads_as_unavailable()
     {
         ValidatorManager manager = new(LimboLogs.Instance) { StakingContractAddress = Staking };
-        manager.ReadValidatorsFromContract(new FakeState(Array.Empty<Address>()), Root).Should().BeNull();
+        manager.ReadValidatorsFromContract(new FakeState(Array.Empty<Address>()), Root, Hardening + 2).Should().BeNull();
+    }
+
+    // The testnet case of 2026-11-22: the admin's node is the only producer and the others staked
+    // 100-150 faucet ELN without running a node.
+    private static readonly UInt256 Floor = UInt256.Parse("10000000000000000000000"); // 10,000 ELN
+    private static readonly Dictionary<Address, UInt256> FarmStakes = new()
+    {
+        [KeyA.Address] = UInt256.Parse("10000000000000000000000"),
+        [KeyB.Address] = UInt256.Parse("100000000000000000000"),
+        [KeyC.Address] = UInt256.Parse("150000000000000000000"),
+    };
+
+    private static ValidatorManager FlooredManager(long floorBlock)
+    {
+        ValidatorManager manager = new(LimboLogs.Instance) { StakingContractAddress = Staking };
+        manager.SetStakeFloor(floorBlock, Floor);
+        return manager;
+    }
+
+    private static PoSSealValidator FlooredValidator(long floorBlock, IReadOnlyDictionary<Address, UInt256>? stakes = null)
+    {
+        PoSSealValidator validator = new(NullSeal.Instance, FlooredManager(floorBlock), Transition, Ecdsa, LimboLogs.Instance, Hardening, Period, new FakeTimestamper(ParentTime + 2));
+        validator.SetStateReader(new FakeState(Set, admin: KeyA.Address, stakes: stakes ?? FarmStakes));
+        return validator;
+    }
+
+    [Test]
+    public void Before_the_stake_floor_block_every_listed_validator_counts() =>
+        FlooredManager(200).ReadValidatorsFromContract(new FakeState(Set, admin: KeyA.Address, stakes: FarmStakes), Root, 199)
+            .Should().Equal(Set);
+
+    [Test]
+    public void From_the_stake_floor_block_under_staked_validators_drop_out_and_the_admin_stays() =>
+        FlooredManager(200).ReadValidatorsFromContract(new FakeState(Set, admin: KeyA.Address, stakes: FarmStakes), Root, 200)
+            .Should().Equal(KeyA.Address);
+
+    [Test]
+    public void A_validator_staked_at_the_floor_keeps_its_place()
+    {
+        Dictionary<Address, UInt256> stakes = new(FarmStakes) { [KeyC.Address] = Floor };
+        FlooredManager(200).ReadValidatorsFromContract(new FakeState(Set, admin: KeyB.Address, stakes: stakes), Root, 250)
+            .Should().Equal(KeyA.Address, KeyB.Address, KeyC.Address);
+    }
+
+    [Test]
+    public void When_no_validator_meets_the_floor_the_listed_set_is_kept()
+    {
+        Dictionary<Address, UInt256> stakes = new() { [KeyA.Address] = 1, [KeyB.Address] = 1, [KeyC.Address] = 1 };
+        FlooredManager(200).ReadValidatorsFromContract(new FakeState(Set, admin: Outsider.Address, stakes: stakes), Root, 300)
+            .Should().Equal(Set);
+    }
+
+    [Test]
+    public void Without_a_floor_block_the_set_is_never_filtered()
+    {
+        ValidatorManager manager = new(LimboLogs.Instance) { StakingContractAddress = Staking };
+        manager.SetStakeFloor(0, Floor);
+        manager.ReadValidatorsFromContract(new FakeState(Set, admin: KeyA.Address, stakes: FarmStakes), Root, long.MaxValue - 1)
+            .Should().Equal(Set);
+    }
+
+    // Block 101's in-turn validator is index 101 % 3 == 2 (key C, 150 ELN).
+    [Test]
+    public void Before_the_floor_the_admin_may_not_take_another_validators_turn_early() =>
+        FlooredValidator(200).ValidateParams(Parent(100), Signed(Parent(100), KeyA, 2)).Should().BeFalse();
+
+    [Test]
+    public void From_the_floor_the_admin_seals_every_block_in_turn_at_the_period()
+    {
+        PoSSealValidator validator = FlooredValidator(101);
+        BlockHeader header = Signed(Parent(100), KeyA, PoSBlockProducer.DifficultyInTurn);
+        validator.ValidateParams(Parent(100), header).Should().BeTrue();
+        validator.CheckSignerAtProcessing(Parent(100), header).Should().BeNull();
+    }
+
+    [Test]
+    public void From_the_floor_a_dropped_validator_can_no_longer_seal()
+    {
+        PoSSealValidator validator = FlooredValidator(101);
+        BlockHeader header = Signed(Parent(100), KeyC, PoSBlockProducer.DifficultyInTurn);
+        validator.ValidateParams(Parent(100), header).Should().BeFalse();
+        validator.CheckSignerAtProcessing(Parent(100), header).Should().Contain("not an authorized validator");
     }
 
     [TestCase(0, ParentTime + 2, true, TestName = "In-turn validator produces at the period")]

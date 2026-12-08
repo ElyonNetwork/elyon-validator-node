@@ -81,7 +81,7 @@
   @media(prefers-reduced-motion:reduce){.d-reveal{opacity:1;transform:none;transition:none}.apos-badge::before{animation:none}.doc-eyebrow .pulse{animation:none}article{animation:none}.note:hover,.warn:hover,article pre:hover{transform:none}}
 </style>
 
-<link rel="stylesheet" href="/elyon-app.css?v=1785923184">
+<link rel="stylesheet" href="/elyon-app.css?v=106">
 </head>
 <body class="elx-shelled">
 <aside class="elx-sidebar" id="elx-sidebar">
@@ -111,6 +111,7 @@
     <div class="grp">Get started</div>
     <a href="#intro">Overview</a>
       <a href="#layer-2">Why Layer 2</a>
+    <a href="https://elyon.network/elyonchain-whitepaper.pdf?v=2" target="_blank" rel="noopener">Whitepaper v2.0 ↗</a>
     <a href="#network">Add Elyon to your wallet</a>
     <div class="grp">Validators</div>
     <a href="#validator">Become a validator</a>
@@ -127,6 +128,7 @@
   <article>
     <div class="toolbar no-print">
       <button class="btn primary" onclick="window.print()">⬇️ Save as PDF</button>
+      <a class="btn" href="https://elyon.network/elyonchain-whitepaper.pdf?v=2" target="_blank" rel="noopener">📄 Elyon Chain Whitepaper v2.0</a>
     </div>
 
     <span class="doc-eyebrow"><span class="pulse"></span> Validator &amp; Delegator Docs</span>
@@ -154,7 +156,7 @@
     <div class="warn">Wallets reject plain <code>http://</code> RPC URLs — always use the <code>https://…/rpc</code> endpoint above. If a network was added earlier with a bad URL, remove it and re-add it.</div>
 
     <h2 id="validator">Become a Validator</h2>
-    <p>Validators are the backbone of Elyon Chain: each one runs their own node, stakes into the <b>APOS registry</b>, and — once admin-approved — seals blocks and earns a share of the network’s transaction fees.</p>
+    <p>Validators are the backbone of Elyon Chain, in two roles. <b>Block producers</b> stake in the staking contract (<code>0x0425…cf29</code>) and seal blocks; that entry is currently paused (see <b>NODE-SETUP.md</b>, step 5). <b>Relay-fee validators</b>, described below, run their own node, stake into the <b>APOS registry</b> and — once admin-approved — earn a share of the network’s transaction fees for the transactions they relay. Registry approval does not add a block producer.</p>
     <h3>1. Run your own node</h3>
     <pre><code>git clone https://github.com/ElyonNetwork/elyon-validator-node.git
 cd elyon-validator-node
@@ -242,7 +244,7 @@ sudo bash scripts/setup-node.sh --image elyon-node:local --public-ip YOUR_VM_IP<
       <li><b>Verify ownership</b> by asking the user to sign a nonce (<code>personal_sign</code>) and recovering the address.</li>
       <li><b>Resolve on-chain roles</b> (node / contract owner / token owner) via the APOS registry read endpoints exposed by the dashboard (<code>/api/apos/*</code>).</li>
     </ul>
-    <div class="note">Need deeper integration help (registry ABIs, fee-share webhooks)? Use <a href="/report.html">Report Issue</a> with category “Other” and describe your use case — the team will follow up.</div>
+    <div class="note">Need deeper integration help (registry ABIs, fee-share webhooks)? <a href="/report.html">Contact the team</a> and describe your use case.</div>
   </article>
 </div>
 <script src="/elyon-fx.js?v=1785923184" defer></script>

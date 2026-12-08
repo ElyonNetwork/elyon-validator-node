@@ -57,16 +57,7 @@ const DEFAULTS = Object.freeze({
 });
 
 /* ───────────────────────────── client IP ─────────────────────────── */
-function realIp(req) {
-  const h = req.headers || {};
-  const cf = h['cf-connecting-ip'];
-  if (cf) return String(cf).trim().replace(/^::ffff:/, '');
-  const xr = h['x-real-ip'];
-  if (xr) return String(xr).trim().replace(/^::ffff:/, '');
-  const xff = h['x-forwarded-for'];
-  if (xff) { const first = String(xff).split(',')[0].trim(); if (first) return first.replace(/^::ffff:/, ''); }
-  return String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
-}
+const { clientIp: realIp } = require('./guard');
 // IPv4 → exact address; IPv6 → /64 (one household / one mobile session).
 function ipKey(ip) {
   if (!ip) return '';
@@ -300,6 +291,10 @@ class FaucetGuard {
     return Math.min(bits, this.cfg.powMaxBits);
   }
 
+  // The token is readable and there are only 511 possible selections, so the answer in it is sealed with the secret: a plain
+  // hash could be solved by trying them all, without looking at the picture.
+  _answerSeal(cid, cells) { return crypto.createHmac('sha256', this.secret).update('answer|' + cid + '|' + cells.join(',')).digest('hex').slice(0, 32); }
+
   /* step 1 — issue a challenge (captcha + pow) bound to ip + wallet */
   issueChallenge(req, address) {
     const t = nowMs();
@@ -314,7 +309,7 @@ class FaucetGuard {
     const bits = this.powBitsFor(key);
     const seed = crypto.randomBytes(8).toString('hex');
     const exp = t + this.cfg.challengeTtlSec * 1000;
-    const token = sign({ t: 'fc', cid, ip: key, a: address.toLowerCase(), iat: t, exp, ah: shortHash(cid + '|' + cap.answer.join(','), 24), pb: bits, ps: seed }, this.secret);
+    const token = sign({ t: 'fc', cid, ip: key, a: address.toLowerCase(), iat: t, exp, ah: this._answerSeal(cid, cap.answer), pb: bits, ps: seed }, this.secret);
     return { ok: true, token, captcha: { label: cap.label, svg: cap.svg, cols: 3, rows: 3 }, pow: { seed, bits }, ttlSec: this.cfg.challengeTtlSec, minSolveSec: this.cfg.minSolveSec };
   }
 
@@ -341,7 +336,7 @@ class FaucetGuard {
     if (this.usedTokens.has(p.cid)) return this._reject('token_replay', 400, 'This verification was already used — please solve a new one.');
     // captcha
     const sel = normalizeCells(b.cells);
-    const got = shortHash(p.cid + '|' + sel.join(','), 24);
+    const got = this._answerSeal(p.cid, sel);
     const A = Buffer.from(got), B = Buffer.from(String(p.ah));
     if (sel.length === 0 || A.length !== B.length || !crypto.timingSafeEqual(A, B)) {
       this.usedTokens.set(p.cid, p.exp);                     // one attempt per picture

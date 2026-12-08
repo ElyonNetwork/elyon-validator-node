@@ -154,6 +154,10 @@ CREATE TABLE IF NOT EXISTS contract_sources (
   verifier            CHAR(40)
 );
 
+-- 2026-12-08: 'full' = the exact deployed source, 'partial' = the same program (comments or file names may differ).
+-- NULL = saved before the explorer compiled submissions itself.
+ALTER TABLE contract_sources ADD COLUMN IF NOT EXISTS match_kind VARCHAR(8);
+
 CREATE TABLE IF NOT EXISTS urelay_attestations (
   id                  BIGSERIAL PRIMARY KEY,
   block_number        BIGINT NOT NULL REFERENCES blocks(number) ON DELETE CASCADE,
@@ -198,3 +202,24 @@ CREATE TABLE IF NOT EXISTS chain_stats (
   CHECK (id = 1)
 );
 INSERT INTO chain_stats (id) VALUES (1) ON CONFLICT DO NOTHING;
+
+-- ─── ELN supply and rich list (2026-12-01) ──────────────────────────
+-- Labelled wallets. reserve = TRUE marks a non-circulating wallet (team,
+-- treasury, unvested allocations, staking, escrow, unsold sale inventory):
+-- /api/supply/circulating = total supply − their live balances.
+CREATE TABLE IF NOT EXISTS supply_wallets (
+  addr        CHAR(40) PRIMARY KEY,
+  label       VARCHAR(160) NOT NULL,
+  category    VARCHAR(64),
+  reserve     BOOLEAN NOT NULL DEFAULT FALSE,
+  note        TEXT,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+-- Native ELN balance of every known address, all read at one block (rich list).
+CREATE TABLE IF NOT EXISTS account_balances (
+  addr        CHAR(40) PRIMARY KEY,
+  balance     NUMERIC(78,0) NOT NULL,
+  block       BIGINT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS account_balances_balance_idx ON account_balances (balance DESC);

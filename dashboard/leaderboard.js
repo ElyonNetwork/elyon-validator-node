@@ -49,10 +49,18 @@ const PUSH_MS     = 180_000;      // push uptime to contract every 3 min
 const BEAT_FRESH  = 90_000;       // heartbeat considered fresh for 90 s
 function monthIdx(ts) { return Math.floor((ts || Date.now() / 1000) / 2592000); }
 
-function recordHeartbeat(addr) {
-  if (!/^0x[0-9a-fA-F]{40}$/.test(addr || '')) return false;
-  if (lastBeat.size >= 5000 && !lastBeat.has(addr.toLowerCase())) return false;
-  lastBeat.set(addr.toLowerCase(), Date.now());
+const signedAt    = new Map();    // addr → epoch-ms of its newest signed heartbeat
+
+// What a node signs with its validator key to report itself online.
+const beatText = (chainId, address, at) => `Elyon node heartbeat\nChain: ${chainId}\nValidator: ${String(address).toLowerCase()}\nTime: ${at}`;
+
+// Counts a heartbeat of a known validator. A validator whose node signs its beats cannot be reported by anybody else.
+function recordHeartbeat(address, signed) {
+  const a = address.toLowerCase(), now = Date.now();
+  if (signed) signedAt.set(a, now);
+  else if (now - (signedAt.get(a) || 0) < 86_400_000) return false;
+  if (lastBeat.size >= 5000 && !lastBeat.has(a)) return false;
+  lastBeat.set(a, now);
   return true;
 }
 
@@ -173,7 +181,7 @@ function mountLeaderboard(app, ctx) {
   app.get('/api/lb/nodes/:month', async (req, res) => {
     try {
       const s = loadState();
-      if (!s.contractAddress) return res.status(503).json({ error: 'not deployed' });
+      if (!s.contractAddress) return res.json({ deployed: false, month: req.params.month, items: [] });
       const c = inst(s.contractAddress);
       const month = req.params.month === 'current'
         ? String(await c.methods.currentMonth().call())
@@ -385,10 +393,18 @@ function mountLeaderboard(app, ctx) {
   // ── v7.39 — operator liveness heartbeat (public). Each operator node
   // POSTs { address } every ~60 s; the admin's uptime bot samples these and
   // auto-pushes the monthly uptime % into the contract.
-  app.post('/api/lb/heartbeat', (req, res) => {
-    const addr = (req.body && req.body.address) || '';
-    if (!recordHeartbeat(addr)) return res.status(400).json({ error: 'valid address required' });
-    res.json({ ok: true });
+  // Only validators of this chain are counted; anybody else gets the same friendly answer and leaves no trace.
+  app.post('/api/lb/heartbeat', async (req, res) => {
+    const { address, at, sig } = req.body || {};
+    if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) return res.status(400).json({ error: 'valid address required' });
+    let signed = false;
+    if (sig !== undefined) {
+      try { signed = Math.abs(Date.now() - Number(at)) < 300_000 && web3.eth.accounts.recover(beatText((ctx.getConfig() || {}).chainId, address, at), String(sig)).toLowerCase() === address.toLowerCase(); } catch {}
+      if (!signed) return res.status(403).json({ error: 'signature or clock does not match' });
+    }
+    let kind;
+    try { kind = await ctx.validatorKind(address); } catch { return res.status(503).json({ error: 'try again' }); }
+    res.json({ ok: true, counted: !!kind && recordHeartbeat(address, signed) });
   });
   // Read-only view of what the uptime bot currently sees (debug / status).
   app.get('/api/lb/uptime-status', (_req, res) => {
@@ -644,4 +660,4 @@ function startAttributionWorker({ web3, getAdminWallet, sendAdminTx, inst }) {
   setInterval(drainOne, DRAIN_MS);
 }
 
-module.exports = { mountLeaderboard };
+module.exports = { beatText, mountLeaderboard };

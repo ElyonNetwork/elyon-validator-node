@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fund the ELN vesting contracts · Elyon Explorer</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/png" href="/img/favicon.png">
+<link rel="stylesheet" href="/css/styles.css">
+<style>
+  [hidden] { display: none !important; }
+  .fa { direction: rtl; text-align: right; font-family: Vazirmatn, Tahoma, 'Segoe UI', system-ui, sans-serif; line-height: 1.9; }
+  .ltr { direction: ltr; unicode-bidi: embed; display: inline-block; }
+  .wrapc { max-width: 860px; }
+  .card.step { padding: 20px 22px; margin-bottom: 16px; }
+  .step h2 { font-size: 19px; margin: 0 0 6px; }
+  .step .st { margin: 8px 0 14px; font-size: 15px; }
+  .checks { list-style: none; padding: 0; margin: 6px 0 0; }
+  .checks li { margin: 4px 0; }
+  .ok { color: var(--accent-dark, #0a7a4b); }
+  .bad { color: var(--error, #c0392b); }
+  .btn.big { font-size: 16px; padding: 12px 18px; }
+  .btn[disabled] { opacity: .45; cursor: not-allowed; }
+  #log { font-size: 13px; margin-top: 10px; }
+  #log div { margin: 3px 0; }
+  .note { font-size: 13.5px; color: var(--text-secondary, #666); }
+  .warnbox { border: 1px solid var(--warn, #b7791f); border-radius: 10px; padding: 10px 14px; margin-top: 12px; background: var(--warn-soft, #fff8e6); }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="container wrapc">
+    <div class="page-title fa">
+      <h1>واریز به قراردادهای قفل ELN</h1>
+      <div class="meta">مبلغ و آدرس را این صفحه خودش می‌گذارد؛ کافی است دکمه را بزنید و در متامسک تأیید کنید.</div>
+    </div>
+
+    <div class="card step fa">
+      <h2>۰. اتصال کیف‌پول</h2>
+      <ul class="checks">
+        <li id="c-wallet">کیف‌پول: —</li>
+        <li id="c-account">حساب: —</li>
+        <li id="c-chain">شبکه: —</li>
+        <li id="c-balance">موجودی: —</li>
+      </ul>
+      <div style="margin-top:12px">
+        <button class="btn primary big" id="b-connect">اتصال متامسک</button>
+        <button class="btn big" id="b-switch" hidden>رفتن به شبکهٔ Elyon Chain</button>
+      </div>
+      <div id="nowallet" class="warnbox" hidden>
+        متامسک در این مرورگر پیدا نشد. روی گوشی، این صفحه را داخل خود اپ متامسک باز کنید:
+        <a class="ltr" href="https://metamask.app.link/dapp/explorer.elyon.network/vesting/fund">باز کردن در متامسک</a>
+        (یا در اپ متامسک: Browser و نشانی <span class="ltr mono">explorer.elyon.network/vesting/fund</span>).
+      </div>
+    </div>
+
+    <div class="card step fa">
+      <h2>۱. آزمایش با ۱۰ ELN <span class="note">(پیشنهادی)</span></h2>
+      <div class="note">۱۰ ELN از همان مسیر و با همان کد می‌رود و ظرف حدود ۲ دقیقه به کیف‌پول شما برمی‌گردد.
+        مقصد: <a class="ltr mono" href="/address/0x88b57dd2e95812aC16E43DbbfcCe094f88649C39">0x88b57dd2…9C39</a></div>
+      <div class="st" id="s-test">وضعیت: —</div>
+      <button class="btn primary big" id="b-test" disabled>ارسال ۱۰ ELN آزمایشی</button>
+    </div>
+
+    <div class="card step fa">
+      <h2>۲. واریز اصلی</h2>
+      <div class="note">کل مبلغ در یک تراکنش به قرارداد توزیع‌کننده می‌رود و همان لحظه بین هفت قرارداد قفل، هرکدام دقیقاً به اندازهٔ سهمش، پخش می‌شود.
+        آزادسازی‌ها فقط به کیف‌پول <span class="ltr mono">0x3E11…A86E</span> برمی‌گردد.
+        مقصد: <a class="ltr mono" href="/address/0x6f5DBd2C7Fdf2bC3369aa8784124e682167fa2cF">0x6f5DBd2C…a2cF</a></div>
+      <div class="st" id="s-main">وضعیت: —</div>
+      <button class="btn primary big" id="b-main" disabled>ارسال 838,400,000 ELN</button>
+    </div>
+
+    <div class="card step fa">
+      <h2>در متامسک چه می‌بینید</h2>
+      <div class="note">
+        مبلغ همان عدد دکمه، مقصد همان آدرس بالا و کارمزد کمتر از ۰٫۰۰۱ ELN.
+        اگر متامسک نوشت «تراکنش احتمالاً شکست می‌خورد» یا «نمی‌توان گس را تخمین زد»، Reject بزنید؛ این صفحه پیش از ارسال همین را بررسی می‌کند و در آن حالت اصلاً تراکنش نمی‌سازد.
+      </div>
+      <div id="log"></div>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+import { renderLayout } from '/js/layout.js?v=3';
+import { getProvider, addNetwork } from '/js/wallet.js';
+
+await renderLayout('blockchain');
+
+const OWNER = '0x3E1101D5b8273394C7b0B5B25bD9628cf03dA86E';
+const CHAIN_HEX = '0x34e2465'; // 55452773, Elyon Chain mainnet
+const TEST = { funder: '0x88b57dd2e95812aC16E43DbbfcCe094f88649C39', vesting: '0xa1297be0251595999e1D6E4192335738F42F4C76' };
+const MAIN = { funder: '0x6f5DBd2C7Fdf2bC3369aa8784124e682167fa2cF' };
+const SEL = { needed: '0x6537f2d5', released: '0x96132521' };
+const E18 = 10n ** 18n;
+const $ = (id) => document.getElementById(id);
+
+let prov = null, busyNow = false;
+const rq = (method, params = []) => prov.request({ method, params });
+const word = (hex, i) => BigInt('0x' + (hex.slice(2 + 64 * i, 2 + 64 * (i + 1)) || '0'));
+const call = async (to, data) => rq('eth_call', [{ to, data }, 'latest']);
+const fmt = (wei) => {
+  const i = wei / E18, f = (wei % E18).toString().padStart(18, '0').slice(0, 4).replace(/0+$/, '');
+  return i.toLocaleString('en-US') + (f ? '.' + f : '');
+};
+const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const mark = (el, ok, text) => { el.innerHTML = (ok ? '<span class="ok">✓</span> ' : '<span class="bad">✗</span> ') + text; };
+const log = (html) => { const d = document.createElement('div'); d.innerHTML = html; $('log').prepend(d); };
+const txa = (h) => `<a class="ltr mono" href="/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 12)}…${h.slice(-6)}</a>`;
+
+async function state() {
+  const s = { acct: null, chainOk: false };
+  const accts = await rq('eth_accounts').catch(() => []);
+  s.acct = accts?.[0] || null;
+  s.chainOk = same(await rq('eth_chainId').catch(() => ''), CHAIN_HEX);
+  if (s.chainOk) {
+    const [m, t, r] = await Promise.all([call(MAIN.funder, SEL.needed), call(TEST.funder, SEL.needed), call(TEST.vesting, SEL.released)]);
+    s.needMain = word(m, 1); s.needTest = word(t, 1); s.testReleased = word(r, 0);
+    if (s.acct) s.bal = BigInt(await rq('eth_getBalance', [s.acct, 'latest']));
+  }
+  return s;
+}
+
+async function refresh() {
+  if (!prov) return;
+  let s;
+  try { s = await state(); } catch (e) { log(`<span class="bad">خطا در خواندن وضعیت: ${String(e.message || e)}</span>`); return; }
+  mark($('c-wallet'), true, 'کیف‌پول پیدا شد');
+  mark($('c-account'), s.acct && same(s.acct, OWNER),
+    s.acct ? (same(s.acct, OWNER) ? `حساب مالک <span class="ltr mono">${s.acct}</span>`
+      : `حساب وصل‌شده <span class="ltr mono">${s.acct}</span> است؛ در متامسک حساب <span class="ltr mono">0x3E11…A86E</span> را انتخاب کنید`)
+      : 'هنوز وصل نشده');
+  mark($('c-chain'), s.chainOk, s.chainOk ? 'شبکه Elyon Chain Mainnet' : 'شبکهٔ متامسک Elyon Chain نیست');
+  $('b-switch').hidden = s.chainOk;
+  $('b-connect').hidden = !!s.acct;
+  if (s.bal !== undefined) mark($('c-balance'), true, `موجودی ${fmt(s.bal)} ELN`);
+  const ready = s.chainOk && s.acct && same(s.acct, OWNER) && !busyNow;
+  if (s.chainOk) {
+    if (s.needTest > 0n) $('s-test').textContent = 'وضعیت: هنوز انجام نشده.';
+    else if (s.testReleased >= 10n * E18) $('s-test').innerHTML = '<span class="ok">✓ انجام شد: ۱۰ ELN به کیف‌پول شما برگشت.</span>';
+    else $('s-test').textContent = 'وضعیت: ۱۰ ELN رسید و در حال برگشت به کیف‌پول شماست (حداکثر حدود ۲ دقیقه).';
+    if (s.needMain === 0n) $('s-main').innerHTML = '<span class="ok">✓ واریز شد: هر هفت قرارداد دقیقاً پر شده‌اند.</span> <a href="/vesting">وضعیت قراردادها</a>';
+    else $('s-main').textContent = `وضعیت: منتظر واریز ${fmt(s.needMain)} ELN.`;
+    $('b-main').textContent = s.needMain > 0n ? `ارسال ${fmt(s.needMain)} ELN` : 'واریز انجام شده است';
+    $('b-test').disabled = !(ready && s.needTest > 0n && s.bal > s.needTest);
+    $('b-main').disabled = !(ready && s.needMain > 0n && s.bal > s.needMain);
+  } else {
+    $('b-test').disabled = $('b-main').disabled = true;
+  }
+}
+
+async function waitReceipt(hash) {
+  for (let i = 0; i < 200; i++) {
+    const r = await rq('eth_getTransactionReceipt', [hash]).catch(() => null);
+    if (r) return r;
+    await sleep(3000);
+  }
+  throw new Error('تراکنش تا ۱۰ دقیقه در بلاک نیامد؛ در متامسک وضعیتش را ببینید.');
+}
+
+async function send(kind) {
+  const t = kind === 'test' ? TEST : MAIN;
+  busyNow = true; $('b-test').disabled = $('b-main').disabled = true;
+  try {
+    const acct = (await rq('eth_accounts'))?.[0];
+    if (!acct || !same(acct, OWNER)) throw new Error('در متامسک حساب مالک 0x3E11…A86E را انتخاب کنید.');
+    if (!same(await rq('eth_chainId'), CHAIN_HEX)) throw new Error('شبکهٔ متامسک را روی Elyon Chain بگذارید.');
+    const need = word(await call(t.funder, SEL.needed), 1);
+    if (need === 0n) throw new Error(kind === 'test' ? 'آزمایش قبلاً انجام شده است.' : 'قراردادها قبلاً پر شده‌اند.');
+    const value = '0x' + need.toString(16);
+    let gas;
+    try { gas = BigInt(await rq('eth_estimateGas', [{ from: acct, to: t.funder, value }])); }
+    catch (e) { throw new Error('پیش‌بررسی روی زنجیره رد شد، پس چیزی ارسال نشد: ' + String(e.message || e)); }
+    const what = kind === 'test' ? `${fmt(need)} ELN آزمایشی` : `${fmt(need)} ELN (واریز اصلی)`;
+    if (!confirm(`ارسال ${what}\nبه ${t.funder}\nپیش‌بررسی موفق بود. در پنجرهٔ بعدی متامسک همین مبلغ و آدرس را تأیید کنید.`)) return;
+    const hash = await rq('eth_sendTransaction', [{ from: acct, to: t.funder, value, gas: '0x' + ((gas * 13n) / 10n).toString(16) }]);
+    log(`ارسال شد: ${what} · ${txa(hash)} · منتظر بلاک…`);
+    const r = await waitReceipt(hash);
+    if (r.status !== '0x1') throw new Error(`تراکنش ${hash} شکست خورد. ELN جابه‌جا نشده است؛ فقط کارمزد کم شده.`);
+    log(`<span class="ok">✓ تأیید شد</span> ${txa(hash)}`);
+    if (kind === 'test') {
+      $('s-test').textContent = 'وضعیت: ۱۰ ELN رسید و در حال برگشت به کیف‌پول شماست (حداکثر حدود ۲ دقیقه).';
+      for (let i = 0; i < 120; i++) {
+        if (word(await call(TEST.vesting, SEL.released), 0) >= need) { log('<span class="ok">✓ ۱۰ ELN به کیف‌پول شما برگشت.</span>'); break; }
+        await sleep(5000);
+      }
+    }
+  } catch (e) {
+    const msg = e?.code === 4001 ? 'در متامسک لغو شد؛ چیزی ارسال نشد.' : String(e.message || e);
+    log(`<span class="bad">${msg}</span>`);
+  } finally {
+    busyNow = false;
+    await refresh();
+  }
+}
+
+prov = await getProvider(2000);
+if (!prov) {
+  $('nowallet').hidden = false; $('b-connect').hidden = true;
+  mark($('c-wallet'), false, 'کیف‌پول پیدا نشد');
+} else {
+  prov.on?.('accountsChanged', refresh);
+  prov.on?.('chainChanged', refresh);
+  $('b-connect').onclick = async () => { try { await rq('eth_requestAccounts'); } catch (e) { if (e.code !== 4001) log(String(e.message || e)); } refresh(); };
+  $('b-switch').onclick = async () => {
+    try { await rq('wallet_switchEthereumChain', [{ chainId: CHAIN_HEX }]); }
+    catch (e) { if (e.code === 4902) await addNetwork(await fetch('/api/chain').then((r) => r.json())); else if (e.code !== 4001) log(String(e.message || e)); }
+    refresh();
+  };
+  $('b-test').onclick = () => send('test');
+  $('b-main').onclick = () => send('main');
+  await refresh();
+  setInterval(() => { if (!busyNow) refresh(); }, 15000);
+}
+</script>
+</body>
+</html>

@@ -33,6 +33,21 @@
 //   slot 17  →  uint256 adminAccumulatedFees
 //   Validator struct offsets: status=+2, gasShareBps=+8, accumulatedFees=+10
 //   ValidatorStatus: NONE=0, PENDING=1, ACTIVE=2, REJECTED=3, SUSPENDED=4
+//
+// v10.5 CONTRACT-OWNER / TOKEN-ISSUER SHARE (owner request 2026-11-30; restores the
+// v7 share the v8 rebuild removed, with the v7 rates: contract 5 %, token 3 %):
+//   * From chainspec `contractShareBlock`, a tx sent to a contract that is ACTIVE in
+//     the ElyonContractRegistry (chainspec `contractRegistry`) earns its owner
+//     collected * entry.feeBps / 10000 (feeBps clamped to 2000, and never more than
+//     what is left after the relayer's share). The admin's residual shrinks by the
+//     same amount; the relayer's share is unchanged.
+//   * The share's ELN moves from the APOS registry to the ElyonContractRegistry in
+//     the same block, so every credited fee is backed by balance there.
+//   * Nothing is paid unless the admin approved the entry, so the code can be rolled
+//     out to every node before the first approval.
+//   ElyonContractRegistry layout (contracts/ElyonContractRegistry.sol):
+//     slot 0 → mapping(address => Entry) entries
+//     Entry offsets: status=+0 (ACTIVE=2, full word), feeBps=+2, accumulatedFees=+3
 
 using System;
 using Nethermind.Core;
@@ -57,12 +72,21 @@ public sealed class APOSFeeDistributor
     private const byte STATUS_ACTIVE = 2;
     private const ulong BPS_DENOM    = 10000;
 
+    // v10.5: ElyonContractRegistry (see header)
+    private const int ENTRIES_MAPPING_SLOT = 0;
+    private const int ENTRY_STATUS_OFFSET  = 0;
+    private const int ENTRY_FEE_OFFSET     = 2;
+    private const int ENTRY_ACCUM_OFFSET   = 3;
+    public const ulong MaxContractFeeBps   = 2000;
+
     private readonly ILogger _logger;
     private readonly Address? _aposPointerAddress; // canonical, from chainspec
     private readonly long _relayerAttributionBlock; // 0 = disabled (all fees → admin)
     private readonly ulong _chainId;
     private readonly IEthereumEcdsa? _ecdsa;
     private readonly long _hardeningBlock;
+    private Address? _contractRegistry;            // v10.5, from chainspec; null = no contract share
+    private long _contractShareBlock = long.MaxValue;
     private const int SealLength = 65; // mirrors PoSSealer.ExtraSealLength
 
     public APOSFeeDistributor(Address? aposPointer, ILogManager logManager, long hardeningBlock = long.MaxValue)
@@ -84,6 +108,20 @@ public sealed class APOSFeeDistributor
         _chainId = chainId;
         _ecdsa = ecdsa;
     }
+
+    /// <summary>
+    /// v10.5: pay approved contract owners and token issuers from <paramref name="fromBlock"/>
+    /// (chainspec contractShareBlock / contractRegistry). A missing address or a block of zero or
+    /// less leaves the share off, so the hook keeps its v10.4 behaviour.
+    /// </summary>
+    public void ConfigureContractShare(Address? contractRegistry, long fromBlock)
+    {
+        bool on = contractRegistry is not null && contractRegistry != Address.Zero && fromBlock > 0;
+        _contractRegistry = on ? contractRegistry : null;
+        _contractShareBlock = on ? fromBlock : long.MaxValue;
+    }
+
+    public bool ContractShareConfigured => _contractRegistry is not null;
 
     /// <summary>
     /// Called by BlockProcessor after tx execution, before state-root finalisation.
@@ -133,9 +171,18 @@ public sealed class APOSFeeDistributor
             }
         }
 
+        // v10.5: the contract-owner / token-issuer share, from its fork block, once the registry
+        // has code. A registry equal to the APOS registry would write into the wrong storage.
+        Address? contractRegistry = _contractRegistry;
+        bool contractShareActive = contractRegistry is not null
+            && block.Number >= _contractShareBlock
+            && contractRegistry != registry
+            && worldState.IsContract(contractRegistry);
+
         UInt256 baseFee = block.Header.BaseFeePerGas;
         UInt256 totalAdminAccrued     = UInt256.Zero;
         UInt256 totalValidatorAccrued = UInt256.Zero;
+        UInt256 totalContractAccrued  = UInt256.Zero;
         int processed = 0;
 
         for (int i = 0; i < block.Transactions.Length && i < receipts.Length; i++)
@@ -199,7 +246,16 @@ public sealed class APOSFeeDistributor
                 }
             }
 
-            UInt256 adminShare = collected - validatorShare;
+            // v10.5: the owner of the contract this tx was sent to, if the admin approved it.
+            // Only fees that really reached the registry are shared.
+            UInt256 contractShare = UInt256.Zero;
+            if (contractShareActive && backed && tx.To is not null)
+            {
+                contractShare = CreditContractShare(worldState, registry, contractRegistry!, tx.To, collected, collected - validatorShare, spec);
+                totalContractAccrued += contractShare;
+            }
+
+            UInt256 adminShare = collected - validatorShare - contractShare;
             if (!adminShare.IsZero) totalAdminAccrued += adminShare;
 
             processed++;
@@ -211,7 +267,34 @@ public sealed class APOSFeeDistributor
         }
 
         if (_logger.IsDebug)
-            _logger.Debug($"[APOS] block {block.Number}: {processed} txs; validator={totalValidatorAccrued}, admin={totalAdminAccrued}");
+            _logger.Debug($"[APOS] block {block.Number}: {processed} txs; validator={totalValidatorAccrued}, contract={totalContractAccrued}, admin={totalAdminAccrued}");
+    }
+
+    /// <summary>
+    /// v10.5: credits the ACTIVE entry of <paramref name="target"/> in the ElyonContractRegistry with
+    /// collected * feeBps / 10000 (feeBps at most <see cref="MaxContractFeeBps"/>, the share at most
+    /// <paramref name="room"/>) and moves that much ELN from the APOS registry, which has just received
+    /// the whole collected fee, to the ElyonContractRegistry. Returns the share (zero when not ACTIVE).
+    /// </summary>
+    private static UInt256 CreditContractShare(IWorldState ws, Address aposRegistry, Address contractRegistry, Address target,
+        in UInt256 collected, in UInt256 room, IReleaseSpec spec)
+    {
+        UInt256 entryBase = ComputeMapEntryBase(target, ENTRIES_MAPPING_SLOT);
+        if (ReadUInt256(ws, contractRegistry, entryBase + ENTRY_STATUS_OFFSET) != new UInt256(STATUS_ACTIVE)) return UInt256.Zero;
+
+        UInt256 feeBps = ReadUInt256(ws, contractRegistry, entryBase + ENTRY_FEE_OFFSET);
+        if (feeBps.IsZero) return UInt256.Zero;
+        UInt256 maxBps = new(MaxContractFeeBps);
+        if (feeBps > maxBps) feeBps = maxBps;
+
+        UInt256 share = collected * feeBps / new UInt256(BPS_DENOM);
+        if (share > room) share = room;
+        if (share.IsZero) return UInt256.Zero;
+
+        IncrementStorage(ws, contractRegistry, entryBase + ENTRY_ACCUM_OFFSET, share);
+        ws.SubtractFromBalance(aposRegistry, share, spec);
+        ws.AddToBalance(contractRegistry, share, spec);
+        return share;
     }
 
     // ─── Storage helpers ───────────────────────────────────────────

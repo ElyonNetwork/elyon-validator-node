@@ -65,6 +65,36 @@ export function txLookup({ pool, q, rpc }) {
     return row ? Number(row.number) : null;
   }
 
+  // A block that is not stored locally: bot-only blocks past the retention
+  // window (backed up in the archive), or a block the indexer has not reached.
+  // The node has every block, so the page shows its header; `archived` tells
+  // the page that some of its transactions are bot-only archived history.
+  async function blockFromChain(id) {
+    const s = String(id);
+    let b;
+    if (/^\d+$/.test(s)) b = await node('eth_getBlockByNumber', ['0x' + BigInt(s).toString(16), false]);
+    else if (norm(s)?.length === 64) b = await node('eth_getBlockByHash', ['0x' + norm(s), false]);
+    if (!b) return null;
+    const number = parseInt(b.number, 16);
+    return {
+      row: {
+        number,
+        hash: norm(b.hash),
+        parent_hash: norm(b.parentHash) || ZERO_ADDR.padEnd(64, '0'),
+        timestamp: parseInt(b.timestamp, 16),
+        miner: norm(b.miner) || ZERO_ADDR,
+        gas_used: uint(b.gasUsed).toString(),
+        gas_limit: uint(b.gasLimit).toString(),
+        base_fee_per_gas: b.baseFeePerGas ? uint(b.baseFeePerGas).toString() : null,
+        tx_count: (b.transactions || []).length,
+        size: parseInt(b.size || '0x0', 16),
+        extra_data: b.extraData || null,
+        urelay_count: parseUrelay(b.extraData || '0x').length,
+      },
+      archived: number < await archiveFloor(),
+    };
+  }
+
   // Build the same row shapes the indexer stores, for a confirmed transaction
   // whose block has not been indexed yet. Mirrors indexBlock() in indexer.js.
   async function fromChain(t) {
@@ -126,5 +156,5 @@ export function txLookup({ pool, q, rpc }) {
     return { row, transfers, receipt };
   }
 
-  return { findTx, findBlockByHash, fromChain };
+  return { findTx, findBlockByHash, fromChain, blockFromChain, archiveFloor };
 }

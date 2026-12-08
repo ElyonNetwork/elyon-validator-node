@@ -382,6 +382,17 @@ function mount(app, ctx) {
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
+  // Anyone can deploy a contract that emits AdminAssigned(<our admin>) and answers the same calls. The node follows a
+  // pointer to the registry that holds delegations, so it accepts only the exact APOSPointer code of this release (which
+  // has no constructor arguments or immutables) with the registry's admin as its admin.
+  async function isGenuinePointer(web3, address, admin) {
+    try {
+      const code = String(await web3.eth.getCode(address)).replace(/^0x/, '').toLowerCase();
+      if (code.length < 2000 || !loadPointerBuild().bytecode.toLowerCase().includes(code)) return false;
+      return String(await getPointer(web3, address).methods.admin().call()).toLowerCase() === String(admin).toLowerCase();
+    } catch { return false; }
+  }
+
   // ── Discover the chain's canonical APOSPointer.
   //
   //  Algorithm: query all `AdminAssigned(address)` events ever emitted on
@@ -414,23 +425,7 @@ function mount(app, ctx) {
       });
       if (!logs || !logs.length) return null;
       logs.sort((a, b) => Number(a.blockNumber) - Number(b.blockNumber));
-      // Verify the emitter has APOSPointer code (defends against an attacker
-      // who emits a fake AdminAssigned event from a non-pointer contract).
-      const ptrBuild = loadPointerBuild();
-      const expectedPrefix = ptrBuild.bytecode.slice(0, 64); // first 32 bytes is enough as a fingerprint
-      for (const ev of logs) {
-        const code = await web3.eth.getCode(ev.address).catch(() => '');
-        if (!code || code === '0x' || code === '0x0') continue;
-        // Runtime bytecode != deploy bytecode, so we just check the contract
-        // exposes the pointer's expected functions by attempting a static
-        // call on `version()`. This is robust against bytecode-format drift.
-        try {
-          const ptr = getPointer(web3, ev.address);
-          await ptr.methods.version().call();
-          await ptr.methods.admin().call();
-          return ev.address;
-        } catch { /* not a pointer; try next */ }
-      }
+      for (const ev of logs) if (await isGenuinePointer(web3, ev.address, admin)) return ev.address;
       return null;
     } catch (e) {
       log('discoverCanonicalPointer: getPastLogs failed:', e.message);
@@ -441,6 +436,16 @@ function mount(app, ctx) {
   // ── Force the local config to use whatever pointer this chain says is
   //    canonical. Idempotent. Returns the pointer address (or null if none
   //    exists yet on the chain).
+  async function wasDeployedLater(current, found) {
+    const web3 = ctx.web3Ref();
+    try {
+      const admin = await getRegistry(web3, ctx.getConfig().aposRegistry).methods.admin().call();
+      if (!(await isGenuinePointer(web3, current, admin))) return true;
+      const first = async (address) => { const l = await web3.eth.getPastLogs({ fromBlock: 0, toBlock: 'latest', address, topics: [web3.utils.keccak256('AdminAssigned(address)')] }); return l.length ? Math.min(...l.map((x) => Number(x.blockNumber))) : null; };
+      const [c, f] = [await first(current), await first(found)];
+      return c !== null && f !== null && f < c;
+    } catch { return false; }
+  }
   async function adoptCanonicalPointer() {
     const cfg = ctx.getConfig();
     const found = await discoverCanonicalPointer();
@@ -448,6 +453,8 @@ function mount(app, ctx) {
     if (cfg.aposPointer && cfg.aposPointer.toLowerCase() === found.toLowerCase()) {
       return { adopted: true, address: found, alreadySet: true };
     }
+    // A node without old logs could miss the real first event. Then the pointer it already follows stays, if it is genuine.
+    if (cfg.aposPointer && !(await wasDeployedLater(cfg.aposPointer, found))) return { adopted: true, address: cfg.aposPointer, alreadySet: true };
     const previous = cfg.aposPointer || null;
     ctx.saveConfig({ ...cfg, aposPointer: found });
     log('Adopted canonical APOS pointer', found, previous ? '(was ' + previous + ')' : '');
@@ -459,15 +466,18 @@ function mount(app, ctx) {
   setTimeout(() => adoptCanonicalPointer().catch(() => {}), 5_000);
   setInterval(() => adoptCanonicalPointer().catch(() => {}), 5 * 60_000);
 
+  // Both triggers below only repeat what the node does by itself every few minutes. The search reads the whole chain, so
+  // callers share one run and its answer for a minute.
+  const shared = (fn, ms) => { let at = 0, run = null; return () => { if (!run || Date.now() - at > ms) { at = Date.now(); run = fn(); run.catch(() => { run = null; }); } return run; }; };
+  const discoverShared = shared(async () => {
+    const r = await adoptCanonicalPointer();
+    // Run a sync immediately so the new pointer's registry is also picked up.
+    if (r.adopted) try { await runPointerSync(); } catch {}
+    return r;
+  }, 60_000);
   app.post('/api/apos/discover-pointer', async (req, res) => {
-    try {
-      const r = await adoptCanonicalPointer();
-      if (r.adopted) {
-        // Run a sync immediately so the new pointer's registry is also picked up.
-        try { await runPointerSync(); } catch {}
-      }
-      res.json(r);
-    } catch (e) { res.status(500).json({ error: e.message }); }
+    try { res.json(await discoverShared()); }
+    catch (e) { res.status(500).json({ error: e.message }); }
   });
 
   // ── Admin: deploy the APOSPointer contract ONCE per chain. The pointer's
@@ -695,8 +705,9 @@ function mount(app, ctx) {
     log('Pointer sync: registry', previous, '->', onChain);
     return { synced: true, previous, current: onChain };
   }
+  const syncShared = shared(runPointerSync, 10_000);
   app.post('/api/apos/sync-from-pointer', async (req, res) => {
-    try { res.json(await runPointerSync()); }
+    try { res.json(await syncShared()); }
     catch (e) { res.status(500).json({ error: e.message }); }
   });
   // Schedule a recurring poll. 60s is a sensible default — gives operators
@@ -734,9 +745,9 @@ function mount(app, ctx) {
         }
         // Fetch the admin's /api/apos/info; tolerate trailing slash.
         const u = String(adminUrl).replace(/\/+$/, '') + '/api/apos/info';
-        const r = await fetch(u);
-        if (!r.ok) return res.status(400).json({ error: 'admin URL returned HTTP ' + r.status });
-        const info = await r.json();
+        let info;
+        try { info = await require('./guard').getPublicJson(u); }
+        catch (e) { return res.status(400).json({ error: 'admin URL: ' + e.message }); }
         if (!info || !info.deployed || !info.address)
           return res.status(400).json({ error: 'admin reports no registry deployed' });
         newAddr = info.address;
@@ -1135,7 +1146,8 @@ function mount(app, ctx) {
       if (!cfg?.aposRegistry) return res.json({ deployed: false, positions: [], delegators: [] });
       const web3 = ctx.web3Ref();
       const c = getRegistry(web3, cfg.aposRegistry);
-      const op = req.params.validator;
+      const op = await resolveValidatorParam(c, req.params.validator);
+      if (!op) return res.status(404).json({ error: 'validator not found' });
       const count = Number(await c.methods.getDelegatorCount(op).call());
       const out = [];
       for (let i = 0; i < count && i < 4096; i++) {
@@ -1843,174 +1855,13 @@ function mount(app, ctx) {
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
-  // ═══ DELEGATION DESK — request + conversation channel ═══════════════
-  // A delegator asks a validator "I want to fill your pool"; the validator
-  // accepts/declines and the two keep a message thread. Stored server-side
-  // on the ADMIN node (operator panels reach it via /api/admin-proxy).
-  const DESK_PATH = path.join(ctx.dataDir || __dirname, 'delegation-desk.json');
-  // Held in memory and saved at most every 1.5 s, so a burst of calls cannot stall the event loop.
-  const DESK_MAX_THREADS = 20000, DESK_MAX_MSGS = 200;
-  let _desk = null, _deskTimer = null;
-  function deskLoad() {
-    if (_desk) return _desk;
-    try { _desk = JSON.parse(fs.readFileSync(DESK_PATH, 'utf8')); } catch { _desk = { seq: 0, threads: [] }; }
-    return _desk;
-  }
-  function deskSave() {
-    if (_deskTimer) return;
-    _deskTimer = setTimeout(async () => {
-      _deskTimer = null;
-      const tmp = DESK_PATH + '.tmp';
-      try { await fs.promises.writeFile(tmp, JSON.stringify(_desk)); await fs.promises.rename(tmp, DESK_PATH); }
-      catch (e) { console.warn('[desk] save failed:', e.message); }
-    }, 1500);
-    if (_deskTimer.unref) _deskTimer.unref();
-  }
-  const _addrOk = a => /^0x[0-9a-fA-F]{40}$/.test(String(a || ''));
-
-  // v9.13 FIX — the desk must be ONE shared store for the whole network.
-  // Previously each node kept its own delegation-desk.json, so a request
-  // sent through the admin node's validator page never appeared in the
-  // validator's panel on HIS node. Now OPERATOR nodes transparently forward
-  // every /api/desk/* call to the ADMIN node (the single source of truth);
-  // the admin node serves locally. Returns true if the request was proxied.
-  async function deskForward(req, res) {
-    try {
-      const cfg = ctx.getConfig() || {};
-      const role = String(cfg.role || process.env.NODE_ROLE || 'admin').toLowerCase();
-      const adminBase = String(cfg.adminBootstrapUrl || process.env.ADMIN_URL || '').replace(/\/+$/, '');
-      if (role !== 'operator' || !adminBase) return false;   // admin serves locally
-      const r = await fetch(adminBase + req.originalUrl, {
-        method: req.method,
-        headers: { 'Content-Type': 'application/json' },
-        body: req.method === 'GET' ? undefined : JSON.stringify(req.body || {}),
-      });
-      const body = await r.text();
-      res.status(r.status).type('application/json').send(body);
-      return true;
-    } catch (e) {
-      res.status(502).json({ error: 'could not reach the admin node desk: ' + e.message });
-      return true;
-    }
-  }
-
-  // Delegator opens a request to a validator (by code or address) + first
-  // message. Two-tier: the request may carry the chosen tier-2 package
-  // (vpkgIdx) — recorded on the thread and shown to the validator.
-  app.post('/api/desk/request', async (req, res) => {
-    if (await deskForward(req, res)) return;
-    try {
-      const { code, validator, delegator, message, vpkgIdx } = req.body || {};
-      if (!_addrOk(delegator)) return res.status(400).json({ error: 'delegator address required' });
-      if (!message || String(message).trim().length < 3) return res.status(400).json({ error: 'write a short message to the validator' });
-      let valAddr = validator;
-      if (!_addrOk(valAddr) && code) {
-        const cfg = ctx.getConfig();
-        if (cfg?.aposRegistry) {
-          const c = getRegistry(ctx.web3Ref(), cfg.aposRegistry);
-          valAddr = await c.methods.codeToValidator(String(code)).call().catch(() => null);
-        }
-      }
-      if (!_addrOk(valAddr) || /^0x0+$/.test(valAddr.toLowerCase())) return res.status(404).json({ error: 'validator not found' });
-      // The admin validator takes no delegators — block desk requests to it.
-      {
-        const cfgA = ctx.getConfig();
-        if (cfgA?.aposRegistry) {
-          const adminAddr = await getRegistry(ctx.web3Ref(), cfgA.aposRegistry).methods.admin().call().catch(() => null);
-          if (adminAddr && String(adminAddr).toLowerCase() === valAddr.toLowerCase()) {
-            return res.status(400).json({ error: 'the admin validator does not accept delegators' });
-          }
-        }
-      }
-      // Optional: the tier-2 package the delegator wants to join. Validate it
-      // exists and snapshot its display terms onto the thread for the panel.
-      let vpkg = null;
-      if (vpkgIdx !== undefined && vpkgIdx !== null && vpkgIdx !== '') {
-        const i = parseInt(vpkgIdx);
-        if (!Number.isInteger(i) || i < 0) return res.status(400).json({ error: 'invalid vpkgIdx' });
-        const cfgP = ctx.getConfig();
-        if (cfgP?.aposRegistry) {
-          const cP = getRegistry(ctx.web3Ref(), cfgP.aposRegistry);
-          const p = await cP.methods.validatorPackages(valAddr, i).call().catch(() => null);
-          if (!p || Number(p.id) === 0) return res.status(400).json({ error: 'package #' + i + ' does not exist for that validator' });
-          vpkg = {
-            idx: i, name: p.name,
-            lockDays: Math.round(Number(p.lockSeconds) / 86400),
-            monthlyPct: Math.round(Number(p.rateBps) / 1200 * 10000) / 10000,
-            rateBpsAnnual: Number(p.rateBps),
-            penaltyPct: Number(p.penaltyBps) / 100,
-            minAmountWei: p.minAmountWei.toString(),
-          };
-        }
-      }
-      const d = deskLoad();
-      // One open thread per (validator, delegator) pair — append to it if it exists.
-      let t = d.threads.find(t => t.validator.toLowerCase() === valAddr.toLowerCase()
-        && t.delegator.toLowerCase() === String(delegator).toLowerCase() && t.status !== 'closed');
-      if (!t) {
-        t = { id: ++d.seq, validator: valAddr, delegator, status: 'open',
-              createdAt: Date.now(), updatedAt: Date.now(), messages: [] };
-        if (d.threads.length >= DESK_MAX_THREADS) return res.status(429).json({ error: 'desk is full' });
-        d.threads.push(t);
-      }
-      if (vpkg) { t.vpkgIdx = vpkg.idx; t.vpkg = vpkg; }
-      if (t.messages.length >= DESK_MAX_MSGS) return res.status(429).json({ error: 'conversation is full' });
-      t.messages.push({ from: 'delegator', body: String(message).slice(0, 2000), at: Date.now() });
-      t.updatedAt = Date.now();
-      deskSave(d);
-      res.json({ success: true, id: t.id, status: t.status, vpkgIdx: vpkg ? vpkg.idx : undefined });
-    } catch (e) { res.status(500).json({ error: e.message }); }
-  });
-
-  // Either side reads their threads.
-  app.get('/api/desk/for-validator/:address', async (req, res) => {
-    if (await deskForward(req, res)) return;
-    const d = deskLoad();
-    res.json({ threads: d.threads.filter(t => t.validator.toLowerCase() === String(req.params.address).toLowerCase()) });
-  });
-  app.get('/api/desk/for-delegator/:address', async (req, res) => {
-    if (await deskForward(req, res)) return;
-    const d = deskLoad();
-    res.json({ threads: d.threads.filter(t => t.delegator.toLowerCase() === String(req.params.address).toLowerCase()) });
-  });
-
-  // Reply on a thread (from: 'validator' | 'delegator', address must match the side).
-  app.post('/api/desk/:id/reply', async (req, res) => {
-    if (await deskForward(req, res)) return;
-    try {
-      const { from, address, body } = req.body || {};
-      if (!['validator', 'delegator'].includes(from)) return res.status(400).json({ error: 'from must be validator|delegator' });
-      if (!body || !String(body).trim()) return res.status(400).json({ error: 'empty message' });
-      const d = deskLoad();
-      const t = d.threads.find(t => t.id === Number(req.params.id));
-      if (!t) return res.status(404).json({ error: 'thread not found' });
-      const expected = from === 'validator' ? t.validator : t.delegator;
-      if (!address || expected.toLowerCase() !== String(address).toLowerCase()) return res.status(403).json({ error: 'address does not match thread ' + from });
-      if (t.messages.length >= DESK_MAX_MSGS) return res.status(429).json({ error: 'conversation is full' });
-      t.messages.push({ from, body: String(body).slice(0, 2000), at: Date.now() });
-      t.updatedAt = Date.now();
-      deskSave(d);
-      res.json({ success: true });
-    } catch (e) { res.status(500).json({ error: e.message }); }
-  });
-
-  // Validator sets the thread status: accepted (delegator may deposit),
-  // declined, or closed.
-  app.post('/api/desk/:id/status', async (req, res) => {
-    if (await deskForward(req, res)) return;
-    try {
-      const { address, status } = req.body || {};
-      if (!['accepted', 'declined', 'closed', 'open'].includes(status)) return res.status(400).json({ error: 'bad status' });
-      const d = deskLoad();
-      const t = d.threads.find(t => t.id === Number(req.params.id));
-      if (!t) return res.status(404).json({ error: 'thread not found' });
-      if (!address || t.validator.toLowerCase() !== String(address).toLowerCase()) return res.status(403).json({ error: 'only the thread validator can set status' });
-      t.status = status;
-      t.updatedAt = Date.now();
-      t.messages.push({ from: 'validator', body: '— request ' + status.toUpperCase() + ' —', at: Date.now(), system: true });
-      deskSave(d);
-      res.json({ success: true, status });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+  // ═══ DELEGATION DESK — requests and conversations between delegators and validators (desk.js)
+  require('./desk').mountDesk(app, {
+    dataDir: ctx.dataDir || __dirname,
+    getConfig: ctx.getConfig,
+    getRegistry: () => { const a = (ctx.getConfig() || {}).aposRegistry; return a ? getRegistry(ctx.web3Ref(), a) : null; },
+    isSignedIn: ctx.isSignedIn || (() => false),
+    log,
   });
 
   // ── Earnings summary: validators' accumulated gas-fee shares + admin pool.

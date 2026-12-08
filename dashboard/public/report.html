@@ -1,16 +1,181 @@
 <!DOCTYPE html>
-<!-- v7.52 — the in-dashboard report tool was replaced by the standalone
-     ticketing system. Redirect any old links/bookmarks there. -->
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Support · Elyon Chain</title>
-<meta http-equiv="refresh" content="0; url=https://ticketing.elyon.network">
-<script>location.replace('https://ticketing.elyon.network');</script>
-<style>body{font-family:system-ui,sans-serif;background:#071226;color:#d5e0ff;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}a{color:#3882ff}</style>
+<link rel="icon" href="site-assets/icon.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/elyon-theme.css?v=1785923184">
+<link rel="stylesheet" href="/elyon-fx.css?v=1785923184">
+<script defer src="/elyon-fx.js?v=1785923184"></script>
+<style>
+  /* ===== Leaderboard redesign — scoped, premium ===== */
+  /* v10.0 light premium identity: re-map the shared elyon-theme tokens for
+     THIS page only (this style block loads after elyon-theme.css). */
+  :root{
+    --clr-bg-deep:#020a18; --clr-bg:#020a18;
+    --clr-bg-elevated:#071226;
+    --clr-bg-card:rgba(213,224,255,.05); --clr-bg-card-hover:#071226;
+    --clr-bg-glass:rgba(2,10,24,.85);
+    --clr-primary:#3882ff; --clr-primary-light:#3882ff; --clr-primary-dark:#7db2ff;
+    --clr-primary-glow:rgba(56,130,255,.22);
+    --clr-success:#3882ff; --clr-danger:#dc2626; --clr-warning:#b45309;
+    --grad-primary:linear-gradient(135deg,#3882ff,#7db2ff);
+    --grad-glow:radial-gradient(circle,rgba(56,130,255,.10) 0%,transparent 70%);
+    --clr-text:#d5e0ff; --clr-text-muted:rgba(213,224,255,.62); --clr-text-dim:rgba(213,224,255,.4); --clr-heading:#e9efff;
+    --shadow-sm:0 2px 10px rgba(213,224,255,.06); --shadow-md:0 8px 32px rgba(213,224,255,.08);
+    --shadow-lg:0 20px 60px rgba(213,224,255,.12);
+  }
+  body{background:#020a18;background-image:radial-gradient(ellipse 800px 500px at 50% -5%,rgba(56,130,255,.07),transparent 60%),radial-gradient(ellipse 700px 460px at 90% 100%,rgba(31,107,255,.05),transparent 60%);background-repeat:no-repeat;background-attachment:fixed;color:var(--clr-text)}
+  .lb-wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  .lb-hero{position:relative;text-align:center;padding:56px 0 24px}
+  .lb-hero .eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--clr-primary-dark);background:rgba(56,130,255,.10);border:1px solid rgba(56,130,255,.25);padding:6px 14px;border-radius:999px;margin-bottom:18px}
+  .lb-hero .eyebrow .pulse{width:7px;height:7px;border-radius:50%;background:var(--clr-primary);box-shadow:0 0 0 0 rgba(56,130,255,.5);animation:lbPulse 1.8s infinite}
+  @keyframes lbPulse{0%{box-shadow:0 0 0 0 rgba(56,130,255,.5)}70%,100%{box-shadow:0 0 0 7px rgba(56,130,255,0)}}
+  .lb-hero h1{font-family:var(--font-heading);font-size:clamp(2.1rem,5vw,3.1rem);font-weight:800;letter-spacing:-.03em;line-height:1.05;margin:0 0 14px;color:var(--clr-heading)}
+  .lb-hero h1 .grad{background:linear-gradient(120deg,#7db2ff,#3882ff 55%,#5ea0ff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .lb-hero p{max-width:620px;margin:0 auto;color:var(--clr-text-muted);font-size:1.02rem;line-height:1.6}
+
+  /* Reward countdown band */
+  .lb-timer{margin:30px auto 8px;max-width:560px;background:linear-gradient(135deg,rgba(56,130,255,.08),rgba(31,107,255,.04)),#d5e0ff;border:1px solid rgba(56,130,255,.22);border-radius:20px;padding:20px 24px;text-align:center;position:relative;overflow:hidden;box-shadow:0 8px 32px rgba(213,224,255,.08)}
+  .lb-timer::before{content:"";position:absolute;inset:0;background:var(--grad-glow);opacity:.5;pointer-events:none}
+  .lb-timer .lbl{font-family:var(--font-mono);font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--clr-text-muted)}
+  .lb-timer .val{font-family:var(--font-heading);font-size:1.5rem;font-weight:800;color:var(--clr-primary-dark);margin-top:6px;letter-spacing:-.01em}
+
+  /* Validator badge on rows/podium */
+  .vbadge{display:inline-flex;align-items:center;gap:5px;font-family:var(--font-mono);font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#7db2ff;background:rgba(56,130,255,.10);border:1px solid rgba(56,130,255,.28);padding:3px 8px;border-radius:999px}
+
+  /* Podium (top 3) */
+  .lb-podium{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;align-items:end;margin:34px 0 26px}
+  .podium-card{position:relative;background:var(--clr-bg-elevated);border:1px solid rgba(213,224,255,.08);border-radius:20px;padding:22px 16px 20px;text-align:center;box-shadow:var(--shadow-md);transition:transform .35s var(--transition-spring),box-shadow .35s;animation:lbRise .55s var(--transition-spring) both}
+  .podium-card:hover{transform:translateY(-6px);box-shadow:var(--shadow-lg),0 0 30px rgba(56,130,255,.12)}
+  .podium-card .medal{position:absolute;top:-16px;left:50%;transform:translateX(-50%);width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-family:var(--font-heading);font-weight:800;font-size:1rem;color:#fff;box-shadow:var(--shadow-sm)}
+  .podium-card.p1{order:2;transform:scale(1.06);border-color:rgba(245,158,11,.40);background:linear-gradient(180deg,rgba(247,183,51,.10),#071226);box-shadow:var(--shadow-md),0 8px 34px rgba(247,183,51,.16)}
+  .podium-card.p1:hover{transform:scale(1.06) translateY(-6px);box-shadow:var(--shadow-lg),0 10px 44px rgba(247,183,51,.22)}
+  .podium-card.p2{order:1;border-color:rgba(148,163,184,.35);box-shadow:var(--shadow-md),0 6px 26px rgba(148,163,184,.14)}
+  .podium-card.p3{order:3;border-color:rgba(161,98,7,.30);box-shadow:var(--shadow-md),0 6px 26px rgba(214,163,106,.16)}
+  .p1 .medal{background:linear-gradient(135deg,#f7b733,#f59e0b);box-shadow:0 4px 16px rgba(245,158,11,.40)}
+  .p2 .medal{background:linear-gradient(135deg,rgba(213,224,255,.4),rgba(213,224,255,.62));box-shadow:0 4px 14px rgba(100,116,139,.35)}
+  .p3 .medal{background:linear-gradient(135deg,#d6a36a,#a16207);box-shadow:0 4px 14px rgba(161,98,7,.35)}
+  .podium-card .ava{width:56px;height:56px;border-radius:50%;margin:10px auto 12px;display:grid;place-items:center;color:#fff;font-family:var(--font-mono);font-weight:600;font-size:.9rem;box-shadow:var(--shadow-sm)}
+  .podium-card .addr{font-family:var(--font-mono);font-size:12.5px;color:var(--clr-text);font-weight:600}
+  .podium-card .score{font-family:var(--font-heading);font-size:1.7rem;font-weight:800;color:var(--clr-primary-dark);margin-top:6px;line-height:1}
+  .podium-card .score small{font-size:.7rem;color:var(--clr-text-dim);font-weight:600;letter-spacing:.06em}
+  .podium-card .chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:12px}
+  .chip{font-family:var(--font-mono);font-size:10.5px;color:var(--clr-text-muted);background:var(--clr-bg-card);border:1px solid rgba(56,130,255,.14);padding:4px 9px;border-radius:8px}
+  .chip b{color:var(--clr-text);font-weight:600}
+
+  /* Ranked list (rest) */
+  .lb-list{display:flex;flex-direction:column;gap:10px;margin-bottom:48px}
+  .lb-row{display:flex;align-items:center;gap:16px;background:var(--clr-bg-elevated);border:1px solid rgba(213,224,255,.08);border-radius:16px;padding:14px 18px;transition:transform .25s var(--transition-spring),box-shadow .25s,border-color .25s;animation:lbRise .5s var(--transition-spring) both}
+  .lb-row:hover{transform:translateX(4px);box-shadow:var(--shadow-md),0 0 22px rgba(56,130,255,.10);border-color:rgba(56,130,255,.28)}
+  .lb-row .rk{font-family:var(--font-heading);font-weight:800;font-size:1.05rem;color:var(--clr-text-dim);width:40px;flex:0 0 auto;text-align:center}
+  .lb-row .ava{width:40px;height:40px;border-radius:50%;flex:0 0 auto;display:grid;place-items:center;color:#fff;font-family:var(--font-mono);font-weight:600;font-size:.72rem}
+  .lb-row .who{flex:1;min-width:0}
+  .lb-row .who .addr{font-family:var(--font-mono);font-size:13px;color:var(--clr-text);font-weight:600}
+  .lb-row .who .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
+  .lb-row .sc{flex:0 0 auto;text-align:right}
+  .lb-row .sc .n{font-family:var(--font-heading);font-weight:800;font-size:1.15rem;color:var(--clr-primary-dark);line-height:1}
+  .lb-row .sc .u{font-size:.62rem;color:var(--clr-text-dim);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+
+  @keyframes lbRise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+  .lb-empty{text-align:center;padding:56px 24px;color:var(--clr-text-dim)}
+  .lb-empty svg{width:64px;height:64px;opacity:.4;margin-bottom:14px}
+  .lb-skel{height:70px;border-radius:16px;background:linear-gradient(90deg,#071226 25%,#0a1830 37%,#071226 63%);background-size:800px 100%;animation:lbShimmer 1.4s infinite;margin-bottom:10px}
+  @keyframes lbShimmer{0%{background-position:-400px 0}100%{background-position:400px 0}}
+  .lb-undeployed{text-align:center;padding:60px 24px;color:var(--clr-text-muted);background:var(--clr-bg-elevated);border:1px dashed rgba(56,130,255,.30);border-radius:20px;margin-top:40px}
+
+  @media(max-width:640px){
+    .lb-podium{grid-template-columns:1fr;gap:14px}
+    .podium-card.p1,.podium-card.p2,.podium-card.p3{order:0;transform:none}
+    .podium-card.p1:hover,.podium-card:hover{transform:translateY(-4px)}
+    .lb-row .who .meta .chip:nth-child(n+3){display:none}
+  }
+
+  /* v9.0 — respect reduced motion: freeze decorative pulses/shimmers/lifts */
+  @media(prefers-reduced-motion:reduce){
+    .lb-hero .eyebrow .pulse,.lb-skel,.podium-card,.lb-row{animation:none}
+    .podium-card:hover,.podium-card.p1:hover,.lb-row:hover{transform:none}
+  }
+  .sup{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin-top:40px}
+  .sup a{display:block;padding:26px 24px;border-radius:20px;background:var(--clr-bg-elevated);border:1px solid var(--clr-border,rgba(128,150,170,.25));color:inherit;text-decoration:none;transition:transform .2s}
+  .sup a:hover{transform:translateY(-3px)} .sup b{display:block;font-size:1.1rem;margin-bottom:8px} .sup span{color:var(--clr-text-muted);line-height:1.55} .sup i{display:block;margin-top:14px;font-style:normal;font-weight:700;color:rgb(56,130,255)}
+  .sup-note{margin-top:26px;text-align:center;color:var(--clr-text-muted)}
+  .sup-form{margin-top:30px;padding:28px 26px;border-radius:20px;background:var(--clr-bg-elevated);border:1px solid var(--clr-border,rgba(128,150,170,.25))}
+  .sup-form h2{font-size:1.3rem;margin-bottom:8px} .sup-form p{color:var(--clr-text-muted);line-height:1.55;margin-bottom:16px}
+  .sup-form label{display:block;font-weight:600;margin-bottom:16px} .sup-form textarea,.sup-form input{display:block;width:100%;box-sizing:border-box;margin-top:7px;padding:12px 13px;border-radius:12px;border:1px solid rgba(128,150,170,.55)!important;background:rgba(128,150,170,.12)!important;color:inherit!important;font:inherit;font-weight:400}
+  .sup-form button{padding:12px 22px;border:0;border-radius:999px;font:inherit;font-weight:700;color:#fff;background:rgb(56,130,255);cursor:pointer} .sup-form button:disabled{opacity:.6} .sup-result{margin:14px 0 0!important;font-weight:600}
+</style>
+
+<link rel="stylesheet" href="/elyon-app.css?v=106">
 </head>
-<body>
-  <p>Support has moved to <a href="https://ticketing.elyon.network">ticketing.elyon.network</a> — redirecting…</p>
+<body class="elx-shelled">
+<aside class="elx-sidebar" id="elx-sidebar">
+  <a class="elx-sb-brand" href="/"><img src="/site-assets/logo.png" alt="Elyon Chain"></a>
+  <nav class="elx-sb-nav">
+    <a href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span>Home</span></a>
+    <a href="/owner.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 4v6c0 4-3.5 7-8 8-4.5-1-8-4-8-8V7z"/><path d="M9 12l2 2 4-4"/></svg><span>Delegate</span></a>
+    <a href="/docs.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></svg><span>Docs</span></a>
+    <a href="/faucet.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9z"/></svg><span>Faucet</span></a>
+    <a href="/leaderboard.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM5 4H3v2a3 3 0 0 0 3 3M19 4h2v2a3 3 0 0 1-3 3"/></svg><span>Leaderboard</span></a>
+  </nav>
+  <div class="elx-sb-foot">Elyon Chain · APOS Layer 2</div>
+</aside>
+<div class="elx-app">
+  <header class="elx-topbar">
+    <button class="elx-burger" onclick="document.getElementById('elx-sidebar').classList.toggle('open')">☰</button>
+    <h1>Support</h1>
+    <span class="elx-spacer"></span>
+    <span class="elx-net"><span class="dot"></span>Elyon Chain</span>
+  </header>
+  <div class="elx-work">
+
+
+
+
+<!-- support page v10.6 -->
+<main class="lb-wrap">
+  <section class="lb-hero">
+    <h1>How can we <span class="grad">help?</span></h1>
+    <p>Choose the place that fits your question.</p>
+  </section>
+  <div class="sup">
+    <a href="https://t.me/ELNchain" target="_blank" rel="noopener"><b>Questions and problems</b><span>Ask in the official Elyon community on Telegram.</span><i>Open Telegram ↗</i></a>
+    <a href="https://github.com/ElyonNetwork/elyon-validator-node/issues" target="_blank" rel="noopener"><b>Bugs and integrations</b><span>Report a bug in the node, the pages or the API, or describe what you want to build.</span><i>Open an issue on GitHub ↗</i></a>
+    <a href="#security" id="sec-open"><b>Security problems</b><span>Please do not post these in public. Use the private form: only the team reads it.</span><i>Open the private form ↓</i></a>
+  </div>
+  <form class="sup-form" id="security" style="display:none">
+    <h2>Report a security problem</h2>
+    <p>Only the team can read this. Please say where the problem is (address or link), how to reproduce it, and what somebody could do with it. Never include a private key or seed phrase.</p>
+    <label>Your report<textarea name="message" rows="9" minlength="20" maxlength="8000" required></textarea></label>
+    <label>How can we reach you? (e-mail or Telegram)<input name="contact" maxlength="200" minlength="3" required autocomplete="email"></label>
+    <label>Screenshots, if they help (up to 5 pictures, 8 MB each)<input name="photos" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple></label>
+    <button type="submit">Send privately</button>
+    <p class="sup-result" role="status" aria-live="polite"></p>
+  </form>
+  <p class="sup-note">The team never asks for a private key or seed phrase and never writes to you first.</p>
+</main>
+<script>
+(function () {
+  var f = document.getElementById('security'), out = f.querySelector('.sup-result'), btn = f.querySelector('button');
+  function open() { f.style.display = ''; f.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  document.getElementById('sec-open').addEventListener('click', function (e) { e.preventDefault(); history.replaceState(null, '', '#security'); open(); });
+  if (location.hash === '#security') open();
+  f.addEventListener('submit', async function (e) {
+    e.preventDefault(); btn.disabled = true; out.textContent = 'Sending…';
+    var d = new FormData(f); d.set('category', 'Security'); d.set('page', location.href.slice(0, 300));
+    if (!f.photos.files.length) d.delete('photos');
+    try {
+      var r = await fetch('/api/feedback', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: d }), j = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(j.error || 'The report could not be sent. Please try again.');
+      f.reset(); out.textContent = 'Thank you. Your report reached the team. Reference: ' + j.id;
+    } catch (err) { out.textContent = err.message; }
+    btn.disabled = false;
+  });
+})();
+</script>
+
 </body>
 </html>

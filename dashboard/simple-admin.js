@@ -17,6 +17,8 @@
 
 const express = require('express');
 const path    = require('path');
+const { clientIp } = require('./guard');
+const { forwardTarget, LOCAL } = require('./forward-path');
 
 const SIMPLE_ADMIN_PORT = parseInt(process.env.SIMPLE_ADMIN_PORT || '5000', 10);
 
@@ -39,11 +41,12 @@ function init(ctx) {
   // Standalone :5000 server has its own /api/proxy/* (the main :3000
   // app uses operator-panel's identical handler).
   app.all('/api/proxy/*', async (req, res) => {
-    const upstreamPath = req.url.replace(/^\/api\/proxy/, '');
-    const url = `http://127.0.0.1:${localApiPort}${upstreamPath}`;
+    const url = forwardTarget(req.url, '/api/proxy', `http://127.0.0.1:${localApiPort}`, LOCAL);
+    if (!url) return res.status(404).json({ error: 'not proxied' });
     try {
       const headers = { 'Content-Type': 'application/json' };
       if (req.headers.authorization) headers.authorization = req.headers.authorization;
+      headers['x-real-ip'] = clientIp(req);
       const opts = { method: req.method, headers };
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         opts.body = JSON.stringify(req.body || {});
@@ -54,7 +57,8 @@ function init(ctx) {
       try { res.json(JSON.parse(text)); }
       catch { res.type('text/plain').send(text); }
     } catch (e) {
-      res.status(502).json({ error: 'upstream unreachable: ' + e.message });
+      console.warn('[proxy]', e.message);
+      res.status(502).json({ error: 'This node is not answering right now.', code: 'unreachable' });
     }
   });
 

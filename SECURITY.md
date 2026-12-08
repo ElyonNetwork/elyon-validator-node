@@ -1,11 +1,16 @@
 # Security
 
-This document records the security review carried out on Elyon Chain in November 2026: what was
-reviewed, what was found, what was fixed and what remains open. It is the Elyon team's own review, not
-an audit by an independent firm. An independent audit is still recommended.
+This document records the security reviews carried out on Elyon Chain in November and December 2026: what
+was reviewed, what was found, what was fixed and what remains open. They are the Elyon team's own reviews,
+not an audit by an independent firm. An independent audit is still recommended.
 
-To report a vulnerability, please do not post technical details publicly. Open an issue titled
-"Security contact request", without details, and the team will arrange a private channel.
+## Reporting a vulnerability
+
+Please do not post technical details publicly. Use the private form: **https://mainnet.elyon.network/report.html#security**. Only the team can read it, and no account is needed.
+Please test only with your own wallets and nodes, and do not read or change other people's data.
+
+The fixes of December 2026 are in node version **10.6**. Operators should update: see
+[docs/NODE-SETUP.md](docs/NODE-SETUP.md#operations).
 
 ## Scope
 
@@ -15,6 +20,7 @@ To report a vulnerability, please do not post technical details publicly. Open a
 | Fee settlement hook and relayer attestations | Determinism, accounting, attribution, P2P message handling |
 | Node dashboard and JSON-RPC proxy (`dashboard/`) | Every route, authentication, method allowlist, rate limits, key handling, file and network access |
 | Smart contracts (`contracts/`) | Staking, registry and pointer. The deployed bytecode matches this source |
+| Block explorer (`Explorer/`) | Contract verification, every public query, limits (December 2026) |
 | Public infrastructure | Reverse proxy rules, exposed ports |
 
 Consensus changes are switched on at a block number in the chainspec (`hardeningBlock`). Blocks before
@@ -52,22 +58,35 @@ crash, a loss of funds or a route to one.
 |---|---|---|---|
 | RPC-1 | Critical | A nested JSON-RPC batch bypassed the method allowlist and reached the node unfiltered | Fixed at the edge and in the node |
 | RPC-2 | High | The validator key was on the client's command line, readable through config RPC, and administrative RPC modules were enabled | Fixed: the key reaches the client only through its process environment at start-up; `debug`, `personal` and `clique` modules and the dev wallet are off |
-| RPC-3 | High | Attestations were written for any payload and an open endpoint accepted them | Fixed: only parsed, node-accepted transactions are attested; the endpoint verifies signatures and is rate-limited |
+| RPC-3 | High | Attestations were written for any payload and an open endpoint accepted them | Fixed: only parsed, node-accepted transactions are attested; the endpoint verifies signatures, is rate-limited and, from 10.6, accepts active validators of the registry only |
 | RPC-4 | High | A malformed login could crash the dashboard | Fixed |
 | RPC-5 | High | RPC on the dashboard port had no rate limit | Fixed |
 | RPC-6 | Medium | All clients shared one rate-limit bucket behind the proxy | Fixed |
 | RPC-7 | Medium | Configuration writes were not atomic, and an unreadable config failed open | Fixed |
 | RPC-8 | Medium | Public feedback uploads had no limits; request bodies up to 50 MB were parsed on every path | Fixed |
-| RPC-9 | Medium | Two dashboard proxies were open relays | Fixed: allowlists |
+| RPC-9 | Medium | Two dashboard proxies were open relays. The first allowlist could still be left with an encoded path such as `%2e%2e` or another letter case, which reached the sign-in page (not past it) and could make a node call itself | Fixed in 10.6: the whole address must match the list, nothing in it is resolved afterwards, and an admin node asks itself directly |
 | RPC-10 | Medium | Expensive public read routes had no throttle | Fixed: per-client limits on the dashboard API, lower on expensive routes |
 | RPC-11 | Medium | The delegation desk rewrote a file on every call with no size limit | Fixed: held in memory, saved in the background and capped |
 | RPC-12 | Medium | Admin passwords could be 4 characters and the session cap could be bypassed | Fixed: 12-character minimum, and every login goes through the capped session store |
 | RPC-13 | Medium | Validator keystore files were world-readable on the host | Fixed: owner-only permissions, applied to existing files at start-up |
 | RPC-14 | Low | A status route exposed internal paths, and unhandled route errors could reach the default error page | Fixed |
-| RPC-15 | Medium | The public portal offers pasting a private key as a fallback, and the server then signs with it | **Open.** A browser wallet is the recommended path and signs locally. Moving every action to browser signing is planned |
-| RPC-16 | Medium | Delegation desk messages carry no wallet proof of identity | **Open.** The desk is not yet in use on mainnet |
-| RPC-17 | Medium | The passphrase protecting the stored validator key sits on the same volume as the key | **Open.** Host access is the security boundary until a separate secret store is added |
-| RPC-18 | Low | Checks that refuse private addresses on admin-only URL fetches have gaps | **Open.** These routes require an admin session |
+| RPC-15 | Medium | The public portal offered pasting a private key as a fallback, and the server then signed with it | Fixed in 10.6: the delegator pages sign in the browser wallet only, and official nodes refuse private keys in any request. An operator's own node still uses its key file locally |
+| RPC-16 | Medium | Delegation desk messages carried no wallet proof of identity, and anybody could read them | Fixed in 10.6: reading and writing need a session opened by the wallet's signature (EIP-4361 text, free, no transaction) |
+| RPC-17 | Medium | The passphrase protecting the stored validator key sits on the same volume as the key | **Open.** Host access is the security boundary until a separate secret store is added. `WIZARD_CONFIG_PASSPHRASE` can already supply it from outside the volume |
+| RPC-18 | Low | Checks that refuse private addresses on admin-only URL fetches had gaps | Fixed in 10.6: every spelling of an address is checked, names are checked again when the connection is made, and redirects are not followed |
+| RPC-19 | High | One caller could keep a node busy: a batch could hold 50 log searches over the whole chain, or simulated calls of several seconds each | Fixed in 10.6: a budget of node time per caller, costly calls a few at a time, shared slots for wide searches, and gas and processor ceilings in the client |
+| RPC-20 | Medium | Rate limits were kept for an address that a caller with direct access to the port could choose in a header | Fixed in 10.6: proxy headers count only when the connection comes from the proxy |
+| RPC-21 | High | On a chain without a pointer contract, a node would have followed the first contract that claimed to be one. Mainnet has had its pointer since block 351 and was not affected | Fixed in 10.6: only the exact `APOSPointer` code with the registry's admin is followed |
+| RPC-22 | Low | Anybody could report any address as an online node | Fixed in 10.6: only validators are counted, and nodes sign their heartbeats |
+| RPC-23 | Low | Malformed parameters returned internal error texts, uploads were typed by what they claimed to be, and the faucet's picture check could be solved without the picture | Fixed in 10.6 |
+
+### Block explorer
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| EXP-1 | High | "Verify contract" stored any source it was sent, also over an existing record | Fixed in December 2026: the explorer compiles the source with the official compiler and compares the result with the code on the chain. Names, ABI and the rest come from the compiler and the chain. Every existing record was checked again the same way |
+| EXP-2 | Medium | One visitor could occupy the database with pages far back in the lists | Fixed: expensive searches run a few at a time with a share per visitor, and shared answers are computed once |
+| EXP-3 | Low | The admin page had a default password in the source, and the ELN price came from a pool without real trading | Fixed: no built-in secrets, the admin page is off by default, and a price is shown only from a configured pair with liquidity and recent trades |
 
 ### Smart contracts
 
@@ -90,7 +109,7 @@ crash, a loss of funds or a route to one.
 | Challenge | How Elyon addresses it |
 |---|---|
 | Key exposure on public infrastructure | Node RPC is allowlisted to `eth_`, `net_` and `web3_`, administrative modules are off, keys are encrypted at rest and never placed on a command line |
-| Denial of service through RPC | Per-client rate limits, batch limits and body size limits at the proxy and the node |
+| Denial of service through RPC | Per-client rate limits, a budget of node time per client, batch and body size limits at the proxy and the node, and ceilings in the client |
 | Denial of service through P2P | Size and count limits on Elyon's custom message, bounded pools |
 | Consensus manipulation by a validator | Strict block rules (difficulty, spacing, timestamps) enforced by every node |
 | A validator going offline | Backup validators step in after a fixed delay; verified with validators stopped on a test network |

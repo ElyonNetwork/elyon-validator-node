@@ -69,7 +69,7 @@ client. On top of that base, the Elyon team built:
 | Execution | Full EVM, EIP-1559 fees, standard JSON-RPC |
 | Consensus | APOS proof of stake; 7 validators on mainnet; 2-second rotation; automatic backup on a missed slot |
 | Validators | Staking contract, 100-block unbonding; [new validator entry is currently paused](docs/DECENTRALIZATION.md#why-validator-entry-is-paused) |
-| Fee model | Base fee burned; priority fee split between the relaying node and the network, in the same block |
+| Fee model | Base fee burned; priority fee split between the relaying node, the owner of the called contract if it is registered, and the network, in the same block |
 | Node operators | Earn a tiered share of the fees of transactions sent through their RPC; can run delegation packages |
 | Node software | One Docker image: client, dashboard, JSON-RPC proxy with method allowlist and rate limits |
 | Transparency | Public source, public chain, [live view of every block](https://blocks.elyon.network) with full header data |
@@ -79,7 +79,7 @@ client. On top of that base, the Elyon team built:
 | Path | What it is |
 |---|---|
 | `src/Nethermind/` | The client. Elyon's consensus engine is in `Nethermind.Consensus.PoS/`, and the live network specs are in `Nethermind.Runner/chainspec/` |
-| `contracts/` | Solidity: `StakingContract`, `UNPRegistry`, `APOSPointer` and others (see note below) |
+| `contracts/` | Solidity: `StakingContract`, `UNPRegistry`, `APOSPointer`, `ElyonContractRegistry` and others (see note below) |
 | `dashboard/` | Node dashboard, setup wizard and JSON-RPC proxy (Node.js) |
 | `Explorer/` | Block explorer |
 | `BlocksViewer/` | The service behind blocks.elyon.network |
@@ -101,7 +101,10 @@ docker build -f Dockerfile.aposunpchain -t elyon-node:local .
 sudo bash scripts/setup-node.sh --image elyon-node:local --public-ip <your-public-ip>
 ```
 
-The full guide covers requirements, verification, serving RPC, registering to earn fees and becoming a
+The current node version is **10.6**. Mainnet follows protocol rules that older builds do not know
+([activation blocks](docs/CONSENSUS.md#activation-blocks)), so nodes built before December 2026 need an update.
+
+The full guide covers requirements, verification, the testnet, serving RPC, registering to earn fees and becoming a
 validator: **[docs/NODE-SETUP.md](docs/NODE-SETUP.md)**.
 
 ## Trading bots on ElyonDex
@@ -142,12 +145,11 @@ Add ELN to a wallet as a custom network using the values above. Currency symbol 
 
 ## Security
 
-The team's November 2026 review covered the consensus engine, fee settlement, node software, contracts and public
-infrastructure. [SECURITY.md](SECURITY.md) lists every finding, what was fixed and deployed, and what is still open.
-It was an internal review; an independent audit is still recommended.
+The team's reviews of November and December 2026 covered the consensus engine, fee settlement, node software, contracts,
+the explorer and public infrastructure. [SECURITY.md](SECURITY.md) lists every finding, what was fixed and deployed, and
+what is still open. They were internal reviews; an independent audit is still recommended.
 
-To report a vulnerability, please do not post technical details publicly. Open an issue titled "Security contact
-request", without details, and the team will arrange a private channel.
+To report a vulnerability, please do not post technical details publicly. Use the private form: **https://mainnet.elyon.network/report.html#security**. Only the team can read it, and no account is needed.
 
 ## How decentralized is it?
 

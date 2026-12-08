@@ -232,6 +232,21 @@ public class PoSPlugin : IConsensusPlugin
         {
             aposDistributor = new APOSFeeDistributor(canonicalPointer, nethermindApi.LogManager, hardeningBlock);
         }
+
+        // v10.5: contract-owner / token-issuer share, from a block number in the chainspec.
+        Address? contractRegistry = null;
+        if (!string.IsNullOrEmpty(engineParams.ContractRegistry)
+            && engineParams.ContractRegistry.Length == 42
+            && engineParams.ContractRegistry.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            try { contractRegistry = new Address(engineParams.ContractRegistry); } catch { contractRegistry = null; }
+        }
+        long contractShareBlock = engineParams.ContractShareBlock ?? 0;
+        aposDistributor.ConfigureContractShare(contractRegistry, contractShareBlock);
+        if (_logger.IsInfo) _logger.Info(aposDistributor.ContractShareConfigured
+            ? $"PoS: Contract-owner and token-issuer fee share from block {contractShareBlock}; registry={contractRegistry}"
+            : "PoS: Contract-owner fee share not scheduled");
+
         Nethermind.Consensus.Processing.BlockProcessor.PostTxStateMutationHook = (block, receipts, ws, spec) =>
         {
             if (block.Number < _transitionBlock) return;
@@ -262,6 +277,13 @@ public class PoSPlugin : IConsensusPlugin
 
         // Initialize validator manager
         _validatorManager = new ValidatorManager(nethermindApi.LogManager);
+
+        // v10.4: drop under-staked validators from a block number in the chainspec (testnet only).
+        long stakeFloorBlock = engineParams.ValidatorStakeFloorBlock ?? 0;
+        _validatorManager.SetStakeFloor(stakeFloorBlock, engineParams.ValidatorStakeFloor);
+        if (_logger.IsInfo) _logger.Info(stakeFloorBlock > 0 && !engineParams.ValidatorStakeFloor.IsZero
+            ? $"PoS: Validators need a stake of at least {engineParams.ValidatorStakeFloor} wei (admin exempt) from block {stakeFloorBlock}"
+            : "PoS: Validator stake floor not scheduled");
 
         // Extract initial validators from genesis ExtraData
         byte[] genesisExtraData = getFromApi.ChainSpec.Genesis?.ExtraData ?? [];
@@ -338,7 +360,7 @@ public class PoSPlugin : IConsensusPlugin
                     && _nethermindApi?.BlockTree?.Head?.StateRoot is not null)
                 {
                     _validatorManager.SyncValidatorsFromContract(
-                        _stateReader, _nethermindApi.BlockTree.Head.StateRoot);
+                        _stateReader, _nethermindApi.BlockTree.Head.StateRoot, _nethermindApi.BlockTree.Head.Number + 1);
                 }
             }
         };
@@ -393,7 +415,7 @@ public class PoSPlugin : IConsensusPlugin
             var headBlock = getFromApi.BlockTree?.Head;
             if (headBlock?.StateRoot is not null)
             {
-                bool synced = _validatorManager.SyncValidatorsFromContract(_stateReader, headBlock.StateRoot);
+                bool synced = _validatorManager.SyncValidatorsFromContract(_stateReader, headBlock.StateRoot, headBlock.Number + 1);
                 if (_logger.IsInfo)
                 {
                     if (synced) _logger.Info($"PoS: Initial validator sync from staking contract succeeded at head {headBlock.Number}");
@@ -540,7 +562,7 @@ public class PoSPlugin : IConsensusPlugin
         // validators (foreign chain) and our local validator can never sign.
         try
         {
-            bool synced = _validatorManager.SyncValidatorsFromContract(_stateReader, stateRoot);
+            bool synced = _validatorManager.SyncValidatorsFromContract(_stateReader, stateRoot, e.Block.Number + 1);
             if (synced && _logger.IsDebug)
             {
                 _logger.Debug($"PoS: Validator set re-synced from staking contract at block {e.Block.Number}");

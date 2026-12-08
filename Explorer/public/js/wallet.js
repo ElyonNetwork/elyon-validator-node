@@ -52,6 +52,11 @@ async function waitForProvider(timeoutMs = 1500) {
   return null;
 }
 
+// The wallet provider itself (EIP-1193), waiting briefly for late injection. Used by pages that send transactions.
+export async function getProvider(timeoutMs = 1500) {
+  return waitForProvider(timeoutMs);
+}
+
 export async function getAccount() {
   const p = pickProvider();
   if (!p) return null;

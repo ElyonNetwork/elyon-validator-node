@@ -7,6 +7,7 @@ chain grows.
 * [Requirements](#requirements)
 * [1. Build the node image](#1-build-the-node-image)
 * [2. Start a full node](#2-start-a-full-node)
+* [Testnet](#testnet)
 * [3. Check that it is healthy](#3-check-that-it-is-healthy)
 * [4. Serve RPC or earn relay fees](#4-serve-rpc-or-earn-relay-fees)
 * [5. Become a block-producing validator](#5-become-a-block-producing-validator)
@@ -47,6 +48,20 @@ is reachable from outside.
 Open TCP and UDP 30303 on the host firewall. The node then performs a **full sync**: it downloads every
 block from genesis and re-executes it. Each block is checked against its state root, so the node
 arrives at the head having verified the whole history itself.
+
+### Testnet
+
+The same image runs on the testnet (chain ID 55452774). This command also works next to a mainnet node on the same machine,
+because it uses its own data folder, container name and ports:
+
+```bash
+sudo bash scripts/setup-node.sh --image elyon-node:local --public-ip <your-public-ip> \
+  --admin-url https://testnet.elyon.network --data-dir /opt/elyon-testnet/data --name elyon-testnet-node \
+  --p2p-port 30307 --rpc-port 8546 --panel-port 3001
+```
+
+The bootstrap peer is on port 30306. A full sync of the testnet takes one to two hours on a fast machine. Test ELN is at
+https://testnet.elyon.network/faucet.html.
 
 ## 3. Check that it is healthy
 
@@ -111,7 +126,7 @@ To leave, call `requestUnstake()`. You leave the rotation immediately and can ca
 |---|---|
 | Logs | `docker logs -f elyon-node` |
 | Stop or start | `docker stop elyon-node`, `docker start elyon-node` |
-| Update | Rebuild the image, then run `setup-node.sh` again with the same options. The chain data in `/opt/elyon/data` is kept |
+| Update | `git pull`, rebuild the image, then run `setup-node.sh` again with the same options. The chain data in `/opt/elyon/data` is kept. The running version is at `http://127.0.0.1:3000/api/wizard/version` |
 | Back up | `/opt/elyon/data/wizard-config.json` (holds the encrypted validator key) and `/opt/elyon/data/.config-passphrase`. Store them separately and offline |
 | Peers | `curl` `net_peerCount` on the RPC port |
 
@@ -119,7 +134,8 @@ To leave, call `requestUnstake()`. You leave the rotation immediately and can ca
 
 | Symptom | Cause and fix |
 |---|---|
-| `net_peerCount` stays 0 | Port 30303 is closed, or `--public-ip` is wrong |
-| Node stops at a block with `invalid block` | The chainspec differs from the network's. Remove `/opt/elyon/data/chainspec.json` and run `setup-node.sh` again |
+| `net_peerCount` stays 0 | Outgoing connections to the bootstrap peer's port are blocked (mainnet 30305, testnet 30306), port 30303 is closed, or `--public-ip` is wrong. If the settings were downloaded before 8 December 2026, run `setup-node.sh` again: the testnet's address was wrong until then |
+| Node stops at a block with `invalid block` | Most often an old build: mainnet needs version 10.5 or later from block 6,623,000, the testnet 10.4 or later from block 5,057,371 ([activation blocks](CONSENSUS.md#activation-blocks)). Update the source, rebuild the image and run `setup-node.sh` again. It also refreshes the chainspec |
+| Sync stands still (`current 0 Blk/s`) although a peer is connected | The peer restarted while your node was downloading from it. `docker restart elyon-node` continues where it stopped |
 | Blocks rejected as too far ahead | The clock is wrong. Enable NTP |
 | Slow sync | Sync is limited by disk speed. Use SSD storage |

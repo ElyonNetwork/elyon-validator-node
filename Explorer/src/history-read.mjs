@@ -13,8 +13,8 @@ export function historyRead(text, tables) {
       'SELECT ((SELECT count(*) FROM public.token_transfers WHERE token_addr=$1)+COALESCE((SELECT transfers FROM archive_meta.token_stats WHERE token_addr=$1),0))::bigint AS c')
     .replace(/FROM\s+history\.reserve_snapshots\s+rs\s+WHERE\s+rs\.chain_id\s*=\s*p\.chain_id\s+AND\s+rs\.pair\s*=\s*p\.address\s+ORDER\s+BY\s+block_number\s+DESC,\s*log_index\s+DESC\s+LIMIT\s+1/gi,
       'FROM (SELECT * FROM public.reserve_snapshots WHERE chain_id=p.chain_id AND pair=p.address UNION ALL SELECT * FROM history_cold.reserve_snapshots_all WHERE chain_id=p.chain_id AND pair=p.address AND block_number < COALESCE((SELECT block_until FROM archive_meta.progress WHERE id=1),0) AND NOT EXISTS(SELECT 1 FROM public.reserve_snapshots WHERE chain_id=p.chain_id AND pair=p.address)) rs ORDER BY block_number DESC,log_index DESC LIMIT 1')
-    // Home-page figures: rows past the retention window are counted per hour when
-    // archived. The oldest partial hour of the 24-hour window is left out.
+    // Home-page figures: rows that exist only in the archive are counted per
+    // hour when archived. The oldest partial hour of the 24-hour window is left out.
     .replace(/SELECT\s+COUNT\(\*\)::bigint\s+AS\s+c\s+FROM\s+history\.txs\s+WHERE\s+timestamp\s*>\s*\$1/gi,
       'SELECT ((SELECT count(*) FROM public.txs WHERE timestamp > $1)+COALESCE((SELECT sum(txs) FROM archive_meta.tx_hourly WHERE hour >= $1),0))::bigint AS c')
     .replace(/SELECT\s+\(timestamp\s*\/\s*86400\)::bigint\s*\*\s*86400\s+AS\s+day,\s*COUNT\(\*\)::bigint\s+AS\s+c\s+FROM\s+history\.txs\s+WHERE\s+timestamp\s*>=\s*\$1\s+GROUP\s+BY\s+1\s+ORDER\s+BY\s+1\s+ASC/gi,
@@ -23,8 +23,10 @@ export function historyRead(text, tables) {
       'SELECT GREATEST((SELECT max(number) FROM public.blocks),(SELECT block_until-1 FROM archive_meta.progress WHERE id=1))')
     .replace(/SELECT\s+gas_price\s+FROM\s+history\.txs\s+ORDER\s+BY\s+block_number\s+DESC\s+LIMIT\s+1000/gi,
       'SELECT gas_price FROM (SELECT gas_price,block_number FROM public.txs UNION ALL SELECT gas_price,block_number FROM history_cold.txs_all WHERE block_number < COALESCE((SELECT block_until FROM archive_meta.progress WHERE id=1),0) AND (SELECT count(*) FROM (SELECT 1 FROM public.txs LIMIT 1000) recent_count)<1000) recent_prices ORDER BY block_number DESC LIMIT 1000')
+    // Whole-table totals: local rows plus the rows that exist only in the
+    // verified archive (bot-only history past its retention window).
     .replace(new RegExp(`SELECT\\s+COUNT\\(\\*\\)(?:::bigint)?(\\s+AS\\s+\\w+)?\\s+FROM\\s+history\\.(${names})(?=\\s*(?:\\)|;|$))`, 'gi'),
-    (_, alias, table) => `SELECT ((SELECT count(*) FROM public.${table}) + COALESCE((SELECT sum(rows) FROM archive_meta.chunks WHERE table_name='${table}'),0))::bigint${alias || ''}`)
+    (_, alias, table) => `SELECT ((SELECT count(*) FROM public.${table}) + COALESCE((SELECT rows FROM archive_meta.offline_rows WHERE table_name='${table}'),0))::bigint${alias || ''}`)
     .replace(/SELECT\s+token_addr,\s*to_addr\s+AS\s+holder,\s*amount\s+AS\s+delta\s+FROM\s+history\.token_transfers\s+UNION\s+ALL\s+SELECT\s+token_addr,\s*from_addr\s+AS\s+holder,\s*-amount\s+AS\s+delta\s+FROM\s+history\.token_transfers/gi,
       'SELECT token_addr,holder,delta FROM history.token_positions')
     .replace(/SELECT\s+to_addr\s+AS\s+holder,\s*amount\s+AS\s+amt\s+FROM\s+history\.token_transfers\s+WHERE\s+token_addr\s*=\s*\$1\s+UNION\s+ALL\s+SELECT\s+from_addr\s+AS\s+holder,\s*-amount\s+AS\s+amt\s+FROM\s+history\.token_transfers\s+WHERE\s+token_addr\s*=\s*\$1/gi,

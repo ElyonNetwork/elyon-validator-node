@@ -8,7 +8,9 @@
         "transitionBlock": 5000000,
         "reward": "0x0",
         "relayerAttributionBlock": 1,
-        "hardeningBlock": 5000000
+        "hardeningBlock": 5000000,
+        "validatorStakeFloorBlock": 5057371,
+        "validatorStakeFloor": "0x21e19e0c9bab2400000"
       }
     }
   },

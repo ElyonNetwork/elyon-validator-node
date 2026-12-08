@@ -25,21 +25,24 @@ COPY src/Nethermind/                                     ./src/Nethermind/
 # v7.1.0: NoWarn NU1903 + NU1701 — upstream Nethermind references Snappier
 # 1.2.0 (NU1903) and SCrypt 2.0.0.2 / .NET Framework target (NU1701). Both
 # are upstream issues outside our patch scope. Suppress the warning-as-error.
-RUN dotnet publish src/Nethermind/Nethermind.Runner \
+# The project file is named on purpose: the folder also holds a solution, and publishing that writes 58 projects into one folder at
+# the same time, which hung on machines with many cores. No build servers stay behind either.
+RUN dotnet publish src/Nethermind/Nethermind.Runner/Nethermind.Runner.csproj \
         -c Release \
         -o /publish \
         -p:NoWarn=NU1902%3BNU1903%3BNU1701 \
+        -nodeReuse:false -p:UseSharedCompilation=false \
     && rm -rf /publish/*.pdb
 
 # --- Stage 2: runtime image --------------------------------------------------
 FROM mcr.microsoft.com/dotnet/aspnet:9.0
 
-# --- OS packages: Node.js 20 + curl -----------------------------------------
+# --- OS packages: Node.js 24 (long-term line) + curl ------------------------
 # v7.8-no-ssl: Caddy / libcap2-bin / debian-keyring stripped. The dashboard
 # no longer manages TLS — operators front it with their own reverse proxy.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl ca-certificates gnupg && \
-    curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && \
+    curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && \
     apt-get install -y --no-install-recommends nodejs && \
     rm -rf /var/lib/apt/lists/*
 
@@ -54,13 +57,16 @@ COPY contracts/                                          ./
 
 # --- Dashboard / Wizard (Node.js) -------------------------------------------
 WORKDIR /dashboard
-COPY dashboard/package.json                              ./package.json
+COPY dashboard/package.json dashboard/package-lock.json    ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY dashboard/server.js                                 ./server.js
 COPY dashboard/apos.js                                   ./apos.js
 COPY dashboard/bridge.js                                 ./bridge.js
+COPY dashboard/desk.js                                   ./desk.js
+COPY dashboard/guard.js                                  ./guard.js
+COPY dashboard/forward-path.js                           ./forward-path.js
 COPY dashboard/operator-panel.js                         ./operator-panel.js
 COPY dashboard/simple-admin.js                           ./simple-admin.js
-COPY dashboard/apos-compile.js                           ./apos-compile.js
 COPY dashboard/apos-registry-build.json                  ./apos-registry-build.json
 COPY dashboard/apos-pointer-build.json                   ./apos-pointer-build.json
 COPY dashboard/unp-token-build.json                      ./unp-token-build.json
@@ -70,12 +76,9 @@ COPY dashboard/faucet-build.json                         ./faucet-build.json
 COPY dashboard/faucet-v2.js                              ./faucet-v2.js
 COPY dashboard/faucet-guard.js                           ./faucet-guard.js
 COPY dashboard/claim-guard.js                            ./claim-guard.js
-COPY dashboard/reread-fees.js                            ./reread-fees.js
 COPY dashboard/leaderboard-build.json                    ./leaderboard-build.json
 COPY dashboard/leaderboard.js                            ./leaderboard.js
-COPY dashboard/deploy_staking.js                         ./deploy_staking.js
 COPY dashboard/public/                                   ./public/
-RUN npm install --production --silent
 
 # --- Persistent data volume (chainspec, db, keys, wizard config) ------------
 VOLUME /data

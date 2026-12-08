@@ -52,4 +52,30 @@ public class PoSChainSpecEngineParameters : IChainSpecEngineParameters
     /// If null or zero the rules are off and older blocks replay unchanged.
     /// </summary>
     public long? HardeningBlock { get; set; }
+
+    /// <summary>
+    /// v10.4 — Block number from which a listed validator only counts while its stake
+    /// in the staking contract is at least <see cref="ValidatorStakeFloor"/>; the
+    /// contract's admin always counts. Added for the testnet (2026-11-22), where 57
+    /// wallets without a node registered with 100-150 faucet ELN and every one of them
+    /// stretched the block time. Consensus-relevant like <see cref="HardeningBlock"/>.
+    /// If null or zero the set is used as the contract lists it (mainnet).
+    /// </summary>
+    public long? ValidatorStakeFloorBlock { get; set; }
+
+    /// <summary>v10.4 — Minimum stake in wei for <see cref="ValidatorStakeFloorBlock"/>.</summary>
+    public UInt256 ValidatorStakeFloor { get; set; }
+
+    /// <summary>
+    /// v10.5 — Block number from which the APOS fee hook pays approved contract owners and
+    /// token issuers their share of the priority fee of every transaction sent to their
+    /// contract (restores the v7 contract/token share that the v8 rebuild of June 2026
+    /// removed). Entries live in the ElyonContractRegistry at <see cref="ContractRegistry"/>.
+    /// Consensus-relevant like <see cref="HardeningBlock"/>. If null or zero, or without
+    /// <see cref="ContractRegistry"/>, the hook behaves exactly as in v10.4.
+    /// </summary>
+    public long? ContractShareBlock { get; set; }
+
+    /// <summary>v10.5 — Address of the ElyonContractRegistry contract (see <see cref="ContractShareBlock"/>).</summary>
+    public string? ContractRegistry { get; set; }
 }

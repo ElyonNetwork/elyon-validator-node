@@ -1,13 +1,14 @@
+import { randomBytes } from 'node:crypto';
 // Centralised runtime config. All values come from env so docker-compose can
 // override anything without rebuilding the image.
 export const config = {
   port:       parseInt(process.env.PORT || '8080', 10),
-  rpcUrl:     process.env.RPC_URL     || 'https://operatortestnet.elyon.network/rpc',
+  rpcUrl:     process.env.RPC_URL     || 'https://mainnet.elyon.network/rpc',
   // Wallet-facing RPC URL advertised to MetaMask via wallet_addEthereumChain.
   // MetaMask rejects http:// URLs, but the indexer's RPC_URL must stay on the
   // raw http://IP:3000 origin to bypass Cloudflare Bot Fight Mode (which 403s
   // server-to-server calls to *.elyon.network). So keep them separate.
-  publicRpcUrl: process.env.PUBLIC_RPC_URL || 'https://admintestnet.elyon.network/rpc',
+  publicRpcUrl: process.env.PUBLIC_RPC_URL || 'https://mainnet.elyon.network/rpc',
   chainId:    parseInt(process.env.CHAIN_ID || '0', 10),     // 0 = autodetect from RPC
   chainName:  process.env.CHAIN_NAME  || 'Elyon Chain',
   nativeToken:{
@@ -23,8 +24,14 @@ export const config = {
     password: process.env.PGPASSWORD || 'explorer',
     database: process.env.PGDATABASE || 'elyon_explorer',
   },
-  adminPassword: process.env.ADMIN_PASSWORD || '27437823',
-  jwtSecret:     process.env.JWT_SECRET     || 'change-me-in-production-32-plus-chars-please',
+  adminEnabled: process.env.EXPLORER_ADMIN === '1' && (process.env.ADMIN_PASSWORD || '').length >= 12, // custom-domain admin page; off by default since 2026-12-08
+  // No built-in password or secret: without ADMIN_PASSWORD (12 characters or more) nobody can sign in, and sessions end with the process.
+  adminPassword: process.env.ADMIN_PASSWORD || '',
+  jwtSecret:     process.env.JWT_SECRET     || randomBytes(32).toString('hex'),
+  // The ELN price is shown only from a pair named here, and only while it is really traded (see /api/eln-price).
+  pricePair: process.env.ELN_PRICE_PAIR || '',
+  priceUsdt: process.env.ELN_PRICE_USDT || '0x3d768c1838188dca395489ae5d6b2c897a936f61', // USDT of the Elyon DEX
+  priceMinLiquidity: parseInt(process.env.ELN_PRICE_MIN_LIQUIDITY || '50000', 10),
   indexer: {
     enabled:   (process.env.INDEXER_ENABLED || 'true') !== 'false',
     batchSize: parseInt(process.env.INDEXER_BATCH || '10', 10),

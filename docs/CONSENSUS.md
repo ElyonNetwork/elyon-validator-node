@@ -49,6 +49,17 @@ the last 65 bytes of `extraData`, in the same layout as Clique. Every node verif
 The **hardening block** is `engine.pos.params.hardeningBlock` in the chainspec, block 5,730,400 on mainnet, just before the first additional validator joined. Earlier blocks are
 validated exactly as they were when produced, so a fresh node can replay the chain from genesis.
 
+## Activation blocks
+
+Rule changes are switched on at a block number in the chainspec (`engine.pos.params`). A node that does not know a
+parameter computes a different state from that block on and stops there.
+
+| Parameter | Mainnet | Testnet | Needs node version | What changes |
+|---|---|---|---|---|
+| `hardeningBlock` | 5,730,400 | 5,000,000 | 10.3 | The stricter block rules above |
+| `validatorStakeFloorBlock`, `validatorStakeFloor` | not used | 5,057,371 (10,000 ELN) | 10.4 | Validators listed in the staking contract with less than the floor are left out of the set; the admin always counts |
+| `contractShareBlock`, `contractRegistry` | 6,623,000 | not used | 10.5 | The owner of a registered contract or token earns a share of the priority fee (see [FEES-AND-REWARDS.md](FEES-AND-REWARDS.md#how-a-contract-owner-earns)) |
+
 ## Finality
 
 Elyon Chain has no finality gadget. As in Clique, a block becomes harder to replace with every block

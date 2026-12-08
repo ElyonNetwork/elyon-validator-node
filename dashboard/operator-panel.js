@@ -1,8 +1,7 @@
 // v7.8.0 — Operator Panel (port 4000)
 //
 // Simplified panel for end users that want to join the network as a node
-// operator. Hardcoded to https://admintestnet.elyon.network — no admin URL
-// input, no chain creation, no PoS conversion. Three tabs only: Explorer,
+// operator: no admin URL input, no chain creation, no PoS conversion. Three tabs only: Explorer,
 // Join Network, Node Info. Apple.com visual style.
 //
 // This Express app runs in the SAME Node process as the main dashboard
@@ -21,37 +20,35 @@
 const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
+const { clientIp } = require('./guard');
+const { forwardTarget, LOCAL, ADMIN } = require('./forward-path');
 
-// v7.35 — ADMIN_URL env override. Server-side fetches to the admin (bootstrap,
-// relayer-attestation forwarding) must bypass Cloudflare Bot Fight Mode, which
-// 403s machine-to-machine requests to the CF-proxied hostname. Point this at
-// the admin's raw origin (e.g. http://72.144.161.171:3000) so the operator can
-// reach it directly. Falls back to the public hostname when unset.
-const DEFAULT_ADMIN_URL = process.env.ADMIN_URL || 'https://admintestnet.elyon.network';
+// The network's admin node: ADMIN_URL, or the node this operator joined through, or mainnet. On the admin node itself it
+// is this node, asked directly and not through its public address.
+const adminUrl = (cfg) => String(process.env.ADMIN_URL || (cfg && cfg.adminBootstrapUrl) || 'https://mainnet.elyon.network').replace(/\/+$/, '');
 const OPERATOR_PORT     = parseInt(process.env.OPERATOR_PANEL_PORT || '4000', 10);
 
 function wireRoutes(app, ctx) {
-  const { localApiPort = 3000 } = ctx || {};
+  const { localApiPort = 3000, getConfig = () => null } = ctx || {};
+  const local = `http://127.0.0.1:${localApiPort}`;
+  const isAdminNode = () => String((getConfig() || {}).role || process.env.NODE_ROLE || 'admin').toLowerCase() !== 'operator';
 
   app.get('/api/operator/config', (req, res) => {
     res.json({
-      adminUrl: DEFAULT_ADMIN_URL,
+      adminUrl: adminUrl(getConfig()),
       localApiBase: '',
       version: process.env.IMAGE_VERSION || 'dev',
     });
   });
 
-  // Only the local paths the panels actually use; never an open relay.
-  const ALLOWED_PROXY = [/^\/api\/(apos|desk|status|blocks|wallet\/send-native|auth\/key-login|rpc)\b/, /^\/api\/wizard\/(status|connect|generate-key|derive-address|sync-status|operator\/)/];
-
+  // Only the paths the panels actually use, see forward-path.js; never an open relay.
   app.all('/api/proxy/*', async (req, res) => {
-    const upstreamPath = req.url.replace(/^\/api\/proxy/, '');
-    if (!ALLOWED_PROXY.some(rx => rx.test(upstreamPath))) return res.status(404).json({ error: 'not proxied' });
-    const url = `http://127.0.0.1:${localApiPort}${upstreamPath}`;
+    const url = forwardTarget(req.url, '/api/proxy', local, LOCAL);
+    if (!url) return res.status(404).json({ error: 'not proxied' });
     try {
       const headers = { 'Content-Type': 'application/json' };
       if (req.headers.authorization) headers.authorization = req.headers.authorization;
-      if (req.headers['x-real-ip']) headers['x-real-ip'] = req.headers['x-real-ip'];
+      headers['x-real-ip'] = clientIp(req); // the limits count the visitor, not this node
       const opts = { method: req.method, headers };
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         opts.body = JSON.stringify(req.body || {});
@@ -62,18 +59,16 @@ function wireRoutes(app, ctx) {
       try { res.json(JSON.parse(text)); }
       catch { res.type('text/plain').send(text); }
     } catch (e) {
-      res.status(502).json({ error: 'upstream unreachable: ' + e.message });
+      console.warn('[proxy]', e.message);
+      res.status(502).json({ error: 'This node is not answering right now.', code: 'unreachable' });
     }
   });
 
-  const ALLOWED_ADMIN_PROXY = [/^\/api\/(apos|desk|status|blocks|rpc)\b/, /^\/api\/wizard\/bootstrap\b/];
-
   app.all('/api/admin-proxy/*', async (req, res) => {
-    const upstreamPath = req.url.replace(/^\/api\/admin-proxy/, '');
-    if (!ALLOWED_ADMIN_PROXY.some(rx => rx.test(upstreamPath))) return res.status(404).json({ error: 'not proxied' });
-    const url = DEFAULT_ADMIN_URL.replace(/\/+$/, '') + upstreamPath;
+    const url = forwardTarget(req.url, '/api/admin-proxy', isAdminNode() ? local : adminUrl(getConfig()), ADMIN);
+    if (!url) return res.status(404).json({ error: 'not proxied' });
     try {
-      const opts = { method: req.method, headers: { 'Content-Type': 'application/json' } };
+      const opts = { method: req.method, headers: { 'Content-Type': 'application/json', ...(isAdminNode() ? { 'x-real-ip': clientIp(req) } : {}) } };
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         opts.body = JSON.stringify(req.body || {});
       }
@@ -83,7 +78,8 @@ function wireRoutes(app, ctx) {
       try { res.json(JSON.parse(text)); }
       catch { res.type('text/plain').send(text); }
     } catch (e) {
-      res.status(502).json({ error: 'admin node unreachable: ' + e.message });
+      console.warn('[admin-proxy]', e.message);
+      res.status(502).json({ error: 'The network\'s admin node is not answering right now.', code: 'unreachable' });
     }
   });
 }
@@ -95,7 +91,7 @@ function init(ctx) {
   app.use(express.static(path.join(__dirname, 'public', 'operator')));
   wireRoutes(app, ctx);
   app.listen(OPERATOR_PORT, '0.0.0.0', () => {
-    log(`  Operator panel: http://0.0.0.0:${OPERATOR_PORT}  (defaults to admin ${DEFAULT_ADMIN_URL})`);
+    log(`  Operator panel: http://0.0.0.0:${OPERATOR_PORT}  (admin node ${adminUrl(null)})`);
   });
 }
 

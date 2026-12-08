@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ELN Rich List · Elyon Explorer</title>
+<meta name="description" content="Every ELN holder on Elyon Chain ranked by native balance, with the circulating, total and max supply of ELN.">
+<link rel="icon" type="image/png" href="/img/favicon.png">
+<link rel="apple-touch-icon" href="/img/favicon.png">
+<link rel="stylesheet" href="/css/styles.css">
+<style>
+  .supply-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:18px }
+  .supply-grid .card { padding:16px 18px }
+  .supply-grid .k { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted, #8a8fa3) }
+  .supply-grid .v { font-size:20px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums }
+  .wallet-label { display:block; font-size:12px; margin-top:2px }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="container">
+    <div class="page-title">
+      <h1>ELN Rich List</h1>
+      <div class="meta">Every address holding native ELN on Elyon Chain, ranked by balance. All balances are read at one block.</div>
+    </div>
+    <div class="supply-grid" id="supply">
+      <div class="card"><div class="k">Circulating supply</div><div class="v" id="s-circ">—</div></div>
+      <div class="card"><div class="k">Total supply</div><div class="v" id="s-total">—</div></div>
+      <div class="card"><div class="k">Max supply</div><div class="v" id="s-max">—</div></div>
+      <div class="card"><div class="k">Holders</div><div class="v" id="s-holders">—</div></div>
+    </div>
+    <div id="pager-mount"></div>
+    <p class="muted small" style="margin-top:14px">
+      Non-circulating wallets are team, treasury, staking, escrow and unsold-sale wallets; circulating supply is total supply minus their live balances.
+      Machine-readable: <a href="/api/supply/circulating">/api/supply/circulating</a> · <a href="/api/supply/total">/api/supply/total</a> · <a href="/api/supply/max">/api/supply/max</a> · <a href="/api/supply">/api/supply</a>.
+      Tokenomics: <a href="https://elyon.network/elyonchain-whitepaper.pdf?v=3" target="_blank" rel="noopener">Elyon Chain Whitepaper v2.0</a>.
+      <span id="s-block"></span>
+    </p>
+  </div>
+</main>
+
+<script type="module">
+import { renderLayout } from '/js/layout.js?v=3';
+import { api, esc, addrLink } from '/js/common.js';
+import { mountPager } from '/js/pager.js';
+
+await renderLayout('blockchain');
+
+const num = s => {
+  const [i, f = ''] = String(s).split('.');
+  const int = BigInt(i).toLocaleString('en-US');
+  const frac = f.slice(0, 4).replace(/0+$/, '');
+  return frac ? `${int}.${frac}` : int;
+};
+const pct = p => p >= 0.0001 ? p.toLocaleString('en-US', { maximumFractionDigits: 4 }) + '%' : '<0.0001%';
+
+api('/api/supply').then(s => {
+  document.getElementById('s-circ').textContent = num(s.circulatingSupply) + ' ELN';
+  document.getElementById('s-total').textContent = num(s.totalSupply) + ' ELN';
+  document.getElementById('s-max').textContent = num(s.maxSupply) + ' ELN';
+}).catch(() => {});
+
+const LIMIT = 100;
+mountPager({
+  mount: document.getElementById('pager-mount'),
+  limit: LIMIT,
+  fetchUrl: page => `/api/richlist?page=${page}&limit=${LIMIT}`,
+  columns: '<th>Rank</th><th>Address</th><th class="right">Balance (ELN)</th><th class="right">Share of supply</th><th>Status</th>',
+  emptyHtml: 'The rich list is being built — please check back in a few minutes.',
+  rowsHtml: items => {
+    const first = items[0];
+    return items.map(a => `<tr>
+      <td class="muted small">${a.rank}</td>
+      <td>${addrLink(a.address, { trunc: false })}${a.label ? `<span class="wallet-label muted">${esc(a.label)}</span>` : (a.isContract ? '<span class="wallet-label muted">Contract</span>' : '')}</td>
+      <td class="right mono">${num(a.balance)}</td>
+      <td class="right">${pct(a.percent)}</td>
+      <td>${a.nonCirculating ? '<span class="badge warn">Non-circulating</span>' : '<span class="badge ok">Circulating</span>'}</td>
+    </tr>`).join('');
+  },
+});
+api('/api/richlist?limit=1').then(r => {
+  document.getElementById('s-holders').textContent = (r.holders || 0).toLocaleString('en-US');
+  if (r.block) document.getElementById('s-block').textContent = `Balances at block ${r.block.toLocaleString('en-US')}.`;
+}).catch(() => {});
+</script>
+</body>
+</html>

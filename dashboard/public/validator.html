@@ -181,7 +181,7 @@ a{color:var(--accent2)}
 </style>
 <link rel="stylesheet" href="/elyon-fx.css?v=1785923184">
 <script defer src="/elyon-fx.js?v=1785923184"></script>
-<link rel="stylesheet" href="/elyon-app.css?v=1785923184">
+<link rel="stylesheet" href="/elyon-app.css?v=106">
 </head>
 <body class="elx-shelled" data-no-canvas>
 <aside class="elx-sidebar" id="elx-sidebar">
@@ -248,22 +248,10 @@ a{color:var(--accent2)}
   <!-- ═══ CONNECT ═══ -->
   <section class="vp-card fx-card-neo" id="connect-card" style="margin-top:34px">
     <h2><span class="dot"></span> Connect your wallet</h2>
-    <p class="sub">Connect MetaMask (recommended — keys never leave your wallet), or paste a private key as a fallback. A pasted key is kept <b>only in this page's memory</b> and is never stored.</p>
-    <div class="mode-tabs">
-      <button class="mode-tab active" id="tab-mm" onclick="setMode('mm')">🦊 MetaMask</button>
-      <button class="mode-tab" id="tab-pk" onclick="setMode('pk')">🔑 Private key</button>
-    </div>
+    <p class="sub">Connect your browser wallet. Every transaction is signed inside it, so your keys never leave it. <b>This page never asks for a private key or seed phrase.</b></p>
     <div id="mode-mm">
       <button class="btn primary" id="btn-connect" onclick="connectMetaMask()">Connect MetaMask</button>
       <div class="hint" style="margin-top:10px">Adds the Elyon Chain network to your wallet automatically if it's missing.</div>
-    </div>
-    <div id="mode-pk" style="display:none">
-      <div class="row2">
-        <div class="field" style="grid-column:1/-1"><label>Private key (0x + 64 hex chars)</label>
-          <input id="pk-input" class="mono" type="password" placeholder="0x…" autocomplete="off"></div>
-      </div>
-      <button class="btn primary" onclick="usePrivateKey(this)">Use this key</button>
-      <div class="hint" style="margin-top:10px">The dashboard node signs your transactions server-side with this key. Use a testnet / throwaway wallet.</div>
     </div>
     <!-- "My wallet" strip — full address + live ELN balance (10s refresh) -->
     <div class="conn-banner" id="conn-banner" style="margin-top:16px">
@@ -301,6 +289,7 @@ a{color:var(--accent2)}
 
 <div id="toasts"></div>
 
+<script src="/desk-client.js?v=106"></script>
 <script>
 'use strict';
 /* ═══════════════════════════════════════════════════════════════════
@@ -310,12 +299,11 @@ a{color:var(--accent2)}
    validator accepts → deposit form unlocks for THAT package.
    Wallet patterns are the same as owner.html: MetaMask signs
    delegateByCode(string,uint256) / delegate(address,uint256) directly;
-   PK mode uses the server-signed /api/apos endpoints (key in page
-   memory only). Selectors are computed at runtime via web3_sha3.
+   messages go through desk-client.js. Selectors are computed at runtime via web3_sha3.
    ═══════════════════════════════════════════════════════════════════ */
 
 const ST = {
-  mode: 'mm', connected: null, addr: null, pk: null,
+  connected: null, addr: null,
   hs: null, sel: {},
   val: null,          // the validator this page is about (incl. vpackages)
   vpkgs: [],          // active tier-2 packages
@@ -462,13 +450,6 @@ async function ensureChain() {
     } else { throw e; }
   }
 }
-function setMode(m) {
-  ST.mode = m;
-  $('tab-mm').classList.toggle('active', m === 'mm');
-  $('tab-pk').classList.toggle('active', m === 'pk');
-  $('mode-mm').style.display = m === 'mm' ? '' : 'none';
-  $('mode-pk').style.display = m === 'pk' ? '' : 'none';
-}
 async function connectMetaMask() {
   const btn = $('btn-connect');
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Connecting…';
@@ -482,7 +463,7 @@ async function connectMetaMask() {
     if (!accounts || !accounts.length) throw new Error('Wallet is locked or has no account selected — unlock it and retry.');
     await ensureChain();
     ST.addr = accounts[0];
-    ST.connected = 'mm'; ST.pk = null;
+    ST.connected = 'mm';
     if (inj.on && !inj.__elyonHooked) {
       inj.__elyonHooked = true;
       try {
@@ -497,30 +478,6 @@ async function connectMetaMask() {
     btn.disabled = false; btn.textContent = 'Connect MetaMask';
   }
 }
-async function usePrivateKey(btn) {
-  const raw = $('pk-input').value.trim();
-  const clean = raw.replace(/^0x/i, '');
-  if (!/^[0-9a-fA-F]{64}$/.test(clean)) { toast('⚠️ Private key must be 0x + 64 hex characters.', 'error'); return; }
-  const orig = btn.textContent;
-  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Deriving address…';
-  try {
-    await loadHandshake();
-    const r = await fetch('/api/apos/pk/derive', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ privateKey: '0x' + clean }),
-    }).then(function (x) { return x.json(); });
-    if (!r.address) throw new Error(r.error || 'Could not derive an address from that key');
-    ST.pk = '0x' + clean;
-    ST.addr = r.address;
-    ST.connected = 'pk';
-    $('pk-input').value = '';
-    onConnected('Private key');
-  } catch (e) {
-    toast('⚠️ ' + esc(e.message || String(e)), 'error');
-  } finally {
-    btn.disabled = false; btn.textContent = orig;
-  }
-}
 function onConnected(label) {
   $('conn-banner').style.display = 'flex';
   $('conn-mode').textContent = label;
@@ -532,7 +489,7 @@ function onConnected(label) {
   loadDelegatorStatus();
 }
 function disconnect() {
-  ST.connected = null; ST.addr = null; ST.pk = null; WALLET = null;
+  ST.connected = null; ST.addr = null; WALLET = null; ElyonDesk.signOut();
   $('conn-banner').style.display = 'none';
   $('conn-bal').textContent = '—';
   ST.threads = []; ST.open = null;
@@ -541,7 +498,7 @@ function disconnect() {
   $('my-positions').innerHTML = '<div class="empty">Connect a wallet to see your positions with this validator.</div>';
   renderOnePkgUi();
   if (ST.val) renderPackages();
-  toast('Wallet disconnected. The pasted key (if any) was wiped from memory.', 'warn');
+  toast('Wallet disconnected.', 'warn');
 }
 
 /* ── live ELN balance (My wallet strip) — refreshes every 10s ──── */
@@ -768,11 +725,8 @@ async function sendJoinRequest(btn, idx) {
   const orig = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Sending…';
   try {
-    const r = await fetch('/api/desk/request', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: v.code || undefined, validator: v.address, delegator: ST.addr, message: msg, vpkgIdx: p.idx }),
-    }).then(function (x) { return x.json(); });
-    if (r.error) throw new Error(r.error);
+    await ElyonDesk.signIn(WALLET, ST.addr);
+    const r = await ElyonDesk.ask('/api/desk/request', { code: v.code || undefined, validator: v.address, delegator: ST.addr, message: msg, vpkgIdx: p.idx });
     toast('🤝 Join request for <b>' + esc(p.name) + '</b> sent — the deposit unlocks here as soon as the validator accepts.', 'success');
     const box = $('jq-' + idx); if (box) box.style.display = 'none';
     await loadMyThreads();
@@ -787,11 +741,25 @@ async function sendJoinRequest(btn, idx) {
 }
 
 /* ── my conversation with THIS validator ───────────────────────── */
+// Messages are private to the wallet, so the node wants a free signature before it shows them.
+function renderDeskSignIn() {
+  const box = $('my-threads');
+  if (box.querySelector('#desk-signin')) return;
+  box.innerHTML = '<div class="empty" id="desk-signin"><div style="margin-bottom:12px">Sign in to read and send messages. Your wallet asks for a signature. It is free and sends no transaction.</div>' +
+    '<button class="btn primary sm" onclick="deskSignIn(this)">Sign in with your wallet</button></div>';
+}
+async function deskSignIn(btn) {
+  btn.disabled = true;
+  try { await ElyonDesk.signIn(WALLET, ST.addr); $('my-threads').innerHTML = ''; await loadMyThreads(); }
+  catch (e) { toast('⚠️ ' + esc(e.message || String(e)), 'error'); btn.disabled = false; }
+}
+
 async function loadMyThreads(silent) {
   const box = $('my-threads');
   if (!ST.addr || !ST.val) return;
   try {
-    const r = await fetch('/api/desk/for-delegator/' + encodeURIComponent(ST.addr)).then(function (x) { return x.json(); });
+    if (!ElyonDesk.signedIn(ST.addr)) { ST.threads = []; return renderDeskSignIn(); }
+    const r = await ElyonDesk.ask('/api/desk/for-delegator/' + encodeURIComponent(ST.addr));
     ST.threads = ((r && r.threads) || []).filter(function (t) {
       return String(t.validator).toLowerCase() === String(ST.val.address).toLowerCase();
     });
@@ -878,11 +846,8 @@ async function deskReply(btn, id) {
   if (!body) return;
   btn.disabled = true;
   try {
-    const r = await fetch('/api/desk/' + id + '/reply', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: 'delegator', address: ST.addr, body: body }),
-    }).then(function (x) { return x.json(); });
-    if (r.error) throw new Error(r.error);
+    await ElyonDesk.signIn(WALLET, ST.addr);
+    await ElyonDesk.ask('/api/desk/' + id + '/reply', { from: 'delegator', body: body });
     inp.value = '';
     await loadMyThreads(true);
   } catch (e) {
@@ -894,7 +859,7 @@ async function deskReply(btn, id) {
 async function deskDeposit(btn, id) {
   const t = ST.threads.find(function (t) { return t.id === id; });
   if (!t || !ST.val) return;
-  if (!ST.connected) { toast('⚠️ Connect a wallet first (MetaMask or private key).', 'error'); return; }
+  if (!ST.connected) { toast('⚠️ Connect your wallet first.', 'error'); return; }
   const vp = vpkgOfThread(t) || (ST.vpkgs.filter(function (p) { return p.active; }).length === 1 ? ST.vpkgs.filter(function (p) { return p.active; })[0] : null);
   if (!vp) { toast('⚠️ This request has no package attached — send a new join request from a package card above.', 'error'); return; }
   // ONE PACKAGE PER DELEGATOR — block mismatching deposits before any money moves.
@@ -925,20 +890,10 @@ async function deskDeposit(btn, id) {
   const orig = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Depositing…';
   try {
-    if (ST.connected === 'mm') {
-      const data = code ? await encodeDelegateByCode(code, vp.idx) : await encodeDelegateAddr(ST.val.address, vp.idx);
-      const txHash = await mmSendTx(data, valueWei);
-      const ok = await pollReceipt(txHash, 'Deposit of ' + fmtEln(valueWei) + ' ELN into "' + vp.name + '"');
-      if (ok !== false) await afterTxRefresh();
-    } else {
-      const r = await fetch('/api/apos/delegate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ privateKey: ST.pk, code: code || undefined, validator: ST.val.address, vpkgIdx: vp.idx, amountEther: weiToEtherString(valueWei) }),
-      }).then(function (x) { return x.json(); });
-      if (r.error) throw new Error(r.error);
-      toast('✅ Deposited <b>' + fmtEln(valueWei) + ' ELN</b> into <b>' + esc(vp.name) + '</b> — tx <code style="font-size:.74rem">' + esc(shortAddr(r.txHash || '')) + '</code>', 'success');
-      await afterTxRefresh();
-    }
+    const data = code ? await encodeDelegateByCode(code, vp.idx) : await encodeDelegateAddr(ST.val.address, vp.idx);
+    const txHash = await mmSendTx(data, valueWei);
+    const ok = await pollReceipt(txHash, 'Deposit of ' + fmtEln(valueWei) + ' ELN into "' + vp.name + '"');
+    if (ok !== false) await afterTxRefresh();
   } catch (e) {
     toast('❌ Deposit failed: ' + esc(friendlyErr(e)), 'error');
   } finally {
@@ -1023,7 +978,7 @@ setInterval(function () {
 async function withdrawPosition(btn, i) {
   const p = ST.positions[i];
   if (!p) return;
-  if (!ST.connected) { toast('⚠️ Connect a wallet first (MetaMask or private key).', 'error'); return; }
+  if (!ST.connected) { toast('⚠️ Connect your wallet first.', 'error'); return; }
   const maxStr = weiToEtherString(BigInt(p.amountWei || '0'));
   const amt = prompt('How much ELN to withdraw from position #' + p.posIdx + '? (max ' + maxStr + ')\nYour accrued profit is paid out with it.', maxStr);
   if (amt === null) return;
@@ -1039,21 +994,11 @@ async function withdrawPosition(btn, i) {
   const orig = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Withdrawing…';
   try {
-    if (ST.connected === 'mm') {
-      const sel = await selector('withdrawPosition(address,uint256,uint256)');
-      const data = sel + pad32(p.validator) + pad32(p.posIdx) + pad32(valueWei);
-      const txHash = await mmSendTx(data, 0n);
-      const ok = await pollReceipt(txHash, 'Withdrawal of ' + fmtEln(valueWei) + ' ELN from position #' + p.posIdx);
-      if (ok !== false) await afterTxRefresh();
-    } else {
-      const r = await fetch('/api/apos/withdraw-position', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ privateKey: ST.pk, validator: p.validator, posIdx: p.posIdx, amountEther: weiToEtherString(valueWei) }),
-      }).then(function (x) { return x.json(); });
-      if (r.error) throw new Error(r.error);
-      toast('✅ Withdrew <b>' + fmtEln(valueWei) + ' ELN</b> + accrued profit' + (r.earlyPenaltyApplied ? ' (' + posPenaltyPct(p) + '% early-exit penalty deducted)' : '') + ' — tx <code style="font-size:.74rem">' + esc(shortAddr(r.txHash || '')) + '</code>', 'success');
-      await afterTxRefresh();
-    }
+    const sel = await selector('withdrawPosition(address,uint256,uint256)');
+    const data = sel + pad32(p.validator) + pad32(p.posIdx) + pad32(valueWei);
+    const txHash = await mmSendTx(data, 0n);
+    const ok = await pollReceipt(txHash, 'Withdrawal of ' + fmtEln(valueWei) + ' ELN from position #' + p.posIdx);
+    if (ok !== false) await afterTxRefresh();
   } catch (e) {
     toast('❌ Withdrawal failed: ' + esc(friendlyErr(e)), 'error');
   } finally {

@@ -141,6 +141,7 @@ Add ELN to a wallet as a custom network using the values above. Currency symbol 
 | [DECENTRALIZATION.md](docs/DECENTRALIZATION.md) | Exactly how decentralized the network is today |
 | [EXCHANGE-INTEGRATION.md](docs/EXCHANGE-INTEGRATION.md) | Parameters and guidance for exchanges |
 | [SECURITY.md](SECURITY.md) | Security review: findings, fixes and open items |
+| [CHANGELOG.md](CHANGELOG.md) | Node versions, and from which block they are required |
 | [elyon-bot/README.md](elyon-bot/README.md) | The trading-bot client: install, commands, local API, key security |
 
 ## Security

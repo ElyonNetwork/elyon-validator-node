@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://mainnet.elyon.network/report.html#security
+    about: Please do not post details in public. This private form goes to the team only, and no account is needed.
+  - name: Question
+    url: https://t.me/ELNchain
+    about: Ask in the official Elyon community on Telegram.

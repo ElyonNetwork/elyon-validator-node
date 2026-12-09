@@ -7,12 +7,20 @@ not an audit by an independent firm. An independent audit is still recommended.
 ## Reporting a vulnerability
 
 Please do not post technical details publicly. Use the private form: **https://mainnet.elyon.network/report.html#security**. Only the team can read it, and no account is needed.
-Please test only with your own wallets and nodes, and do not read or change other people's data.
 
 The fixes of December 2026 are in node version **10.6**. Operators should update: see
 [docs/NODE-SETUP.md](docs/NODE-SETUP.md#operations).
 
-## Scope
+## Rules for security research
+
+- **Test on a node you run yourself.** Build it from this repository and run it on a private network of your own. Most findings below can be reproduced that way.
+- **Do not test Elyon's live services**: mainnet, the public testnet nodes, ElyonDex, the bridge, the explorers, the Airdrop and the websites. The only exception is a test the Elyon team has agreed to in writing beforehand, with the dates and the addresses you will test from.
+- **Never move or try to move funds.** Never use other people's wallets, transactions, accounts or data, and never write to public records, forms or support channels to prove a point.
+- Elyon has no bug-bounty programme at present. Calling a test "authorized" does not make it authorized; only the written agreement above does.
+
+## What the reviews covered
+
+This table describes our own reviews. It is not a bug-bounty scope and does not permit anyone to test the services listed.
 
 | Component | Reviewed |
 |---|---|

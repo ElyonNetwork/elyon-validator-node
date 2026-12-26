@@ -40,8 +40,10 @@ contract CampaignQuests {
         emit Claimed(msg.sender, claimAmount);
     }
 
+    /// Earliest time `user` can claim again; 0 if they have never claimed
+    /// (eligible immediately, matching claim() and Faucet.nextClaimAt).
     function canClaimAt(address user) external view returns (uint256) {
-        return lastClaim[user] + claimCooldown;
+        return lastClaim[user] == 0 ? 0 : lastClaim[user] + claimCooldown;
     }
 
     function mint() external {

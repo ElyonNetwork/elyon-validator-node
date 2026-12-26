@@ -25,6 +25,10 @@ script = "script/elyon"
 out = "out-elyon"
 cache_path = "cache-elyon"
 evm_version = "istanbul"
+# Elyon Chain contracts live in ../contracts (repo root), outside this
+# Foundry project root; tests import them from there.
+allow_paths = [".."]
+remappings = ["elyon-contracts/=../contracts/"]
 
 [rpc_endpoints]
 bsc = "https://bsc-dataseed.bnbchain.org"
